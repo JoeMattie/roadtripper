@@ -137,7 +137,7 @@ Routing, forecasts, the map layer, alerts, radar, and the departure search alrea
 
 ## How it was built
 
-In one evening, by Claude Code running a handful of agents in parallel, starting from `roadtripper-poc-handoff.md` and a lot of "one more thing" messages. The write-up is at [joemattie.com](https://joemattie.com).
+In one evening, by Claude Code running a handful of agents in parallel, starting from `roadtripper-poc-handoff.md` and a lot of "one more thing" messages. The write-up is at [joemattie.com/blog/roadtripper](https://joemattie.com/blog/roadtripper/).
 
 ## License
 
