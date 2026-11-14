@@ -1,0 +1,32 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "roadtripper",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-11-01",
+
+  // The Vite build. Unknown paths fall back to index.html; only /api/* runs the Worker.
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+
+  // Change this to a hostname on a zone in your own Cloudflare account (or delete `routes` and set
+  // "workers_dev": true to get a *.workers.dev URL). Creates the DNS record and certificate on first deploy.
+  "routes": [{ "pattern": "trip.joemattie.com", "custom_domain": true }],
+  "workers_dev": false,
+
+  "observability": { "enabled": true },
+
+  // Not secret. The HRRR grid service deployed from modal/hrrr_service.py (see modal/README.md).
+  // Leave empty to run without it: the map layer then uses GFS straight from NOAA.
+  "vars": {
+    "HRRR_ORIGIN": "https://joemattie--roadtripper-hrrr.us-east.modal.run"
+  }
+
+  // Secrets (not stored here; set with `npx wrangler secret put <NAME>` from a real terminal):
+  //   TOMTOM_API_KEY  traffic routing and address search
+  //   ODOT_API_KEY    Oregon road conditions and cameras
+  //   HRRR_TOKEN      shared key for the HRRR grid service
+}

@@ -1,0 +1,1444 @@
+/* Shared panel primitives + sidebar panels (TripForm, VehiclePanel, HazardList, DataStatus, LayerToggles).
+   Colors come from src/styles/tokens.css only. Panels are transparent: the shell's sidebar / dock supplies
+   the surface. LayerToggles floats alone, so it carries its own surface. */
+
+.rt-panel {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  line-height: 1.35;
+  color: var(--text);
+  padding: 14px 16px 16px;
+  border-bottom: 1px solid var(--line-soft);
+  min-width: 0;
+}
+.rt-panel *,
+.rt-panel *::before,
+.rt-panel *::after {
+  box-sizing: border-box;
+}
+.rt-panel :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rt-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+.rt-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.rt-label {
+  display: block;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.rt-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'zero' 1;
+}
+.rt-dim {
+  color: var(--text-dim);
+}
+.rt-faint {
+  color: var(--text-faint);
+}
+.rt-empty {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+  color: var(--text-dim);
+  font-size: 12px;
+}
+.rt-hatch {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    transparent 0 5px,
+    var(--line) 5px 6px
+  );
+}
+
+/* ---------------------------------------------------------------- controls */
+
+.rt-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  min-width: 0;
+}
+/* iOS / iPadOS Safari sizes date-time inputs from their content and ignores width unless the native
+   appearance is removed. Keep them inside their column. */
+input[type='datetime-local'].rt-input {
+  -webkit-appearance: none;
+  appearance: none;
+  /* Flex centres the value vertically; with the native appearance removed, Safari otherwise pins it
+     to the top of the box. */
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  text-align: left;
+}
+input[type='datetime-local'].rt-input::-webkit-date-and-time-value {
+  text-align: left;
+  margin: 0;
+  padding: 0;
+  line-height: normal;
+}
+.rt-input::placeholder {
+  color: var(--text-faint);
+}
+.rt-input:hover {
+  border-color: var(--text-faint);
+}
+.rt-input.rt-num {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+input.rt-input[type='datetime-local'] {
+  color-scheme: dark;
+}
+
+.rt-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rt-btn:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: var(--text-faint);
+}
+.rt-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.rt-btn[aria-pressed='true'] {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.rt-btn--icon {
+  width: 28px;
+  padding: 0;
+}
+.rt-btn--ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-dim);
+}
+.rt-btn--primary {
+  width: 100%;
+  height: 38px;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent-ink);
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.rt-btn--primary:hover:not(:disabled) {
+  background: var(--accent);
+  border-color: var(--text);
+  filter: brightness(1.08);
+}
+
+.rt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hz, var(--hz-0));
+  border: 1px solid var(--hz, var(--hz-0));
+  border-radius: 2px;
+  white-space: nowrap;
+}
+.rt-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.rt-badge[data-level='0'] {
+  color: var(--text-dim);
+}
+.rt-badge[data-level='3'] {
+  color: var(--accent-ink);
+  background: var(--hz-3);
+}
+
+.rt-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: rt-spin 0.7s linear infinite;
+}
+@keyframes rt-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rt-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-dim);
+}
+.rt-busy .rt-spinner {
+  flex: none;
+  color: var(--accent);
+}
+.rt-busy--compact {
+  gap: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+/* Placeholder blocks while data is on its way. */
+.rt-skel {
+  color: var(--text-faint);
+  animation: rt-pulse 1.4s ease-in-out infinite;
+}
+@keyframes rt-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+.rt-loading {
+  display: flex;
+  justify-content: center;
+  padding: 14px 12px;
+  border: 1px dashed var(--line);
+  border-radius: var(--r-sm);
+}
+/* Reduced motion: a static ring next to the text, and no pulsing. */
+@media (prefers-reduced-motion: reduce) {
+  .rt-spinner {
+    animation: none;
+    border-right-color: currentColor;
+    border-style: dotted;
+  }
+  .rt-skel,
+  .rt-tl__skel {
+    animation: none;
+  }
+}
+
+/* ---------------------------------------------------------------- TripForm */
+
+.rt-trip__endpoints {
+  display: grid;
+  grid-template-columns: 14px 1fr;
+  column-gap: 8px;
+  row-gap: 6px;
+  align-items: center;
+}
+.rt-trip__pin {
+  width: 10px;
+  height: 10px;
+  justify-self: center;
+  border: 2px solid var(--text-dim);
+  border-radius: 50%;
+}
+.rt-trip__pin--dest {
+  border-radius: 1px;
+  border-color: var(--accent);
+  background: var(--accent);
+}
+.rt-trip__pin--via {
+  width: 6px;
+  height: 6px;
+  border-width: 1px;
+}
+
+.rt-combo {
+  position: relative;
+  min-width: 0;
+}
+.rt-combo__list {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 3px);
+  left: 0;
+  right: 0;
+  margin: 0;
+  padding: 3px;
+  list-style: none;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  box-shadow: var(--shadow);
+  max-height: 220px;
+  overflow-y: auto;
+}
+.rt-combo__opt {
+  padding: 6px 8px;
+  font-size: 12.5px;
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rt-combo__opt[aria-selected='true'] {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.rt-combo__note {
+  padding: 6px 8px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.rt-combo__busy {
+  position: absolute;
+  right: 9px;
+  top: 10px;
+  color: var(--text-faint);
+}
+
+.rt-trip__way {
+  display: grid;
+  grid-template-columns: 1fr 62px auto;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+}
+.rt-trip__stop {
+  position: relative;
+}
+.rt-trip__stop .rt-input {
+  padding-right: 26px;
+  text-align: right;
+}
+.rt-trip__stop input::-webkit-inner-spin-button,
+.rt-trip__stop input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.rt-trip__stop input {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.rt-trip__stop span {
+  position: absolute;
+  right: 7px;
+  top: 9px;
+  font-size: 10px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+.rt-trip__waybtns {
+  display: flex;
+  gap: 1px;
+}
+.rt-trip__waybtns .rt-btn {
+  width: 22px;
+  height: 32px;
+  padding: 0;
+  color: var(--text-dim);
+}
+.rt-trip__add {
+  grid-column: 2;
+  justify-self: start;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 11.5px;
+}
+
+.rt-trip__group {
+  margin-top: 14px;
+}
+.rt-trip__grouphead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+}
+.rt-trip__dep {
+  display: grid;
+  /* minmax(0, ...) lets the date field shrink below its intrinsic width; plain 1fr does not, and
+     iOS Safari gives datetime-local inputs a wide intrinsic size that pushed the zone box off the row. */
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.rt-trip__zone {
+  min-width: 44px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0 8px;
+  font-size: 12px;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rt-trip__quick {
+  display: grid;
+  grid-template-columns: auto auto auto 1fr 1fr;
+  gap: 4px;
+  margin-top: 6px;
+}
+.rt-trip__quick .rt-btn {
+  padding: 0 8px;
+}
+.rt-trip__quick .rt-btn.rt-num {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+/* Start field + "Use my location". Icon button beside the field with a mouse; a labelled, full-width
+   button under it on touch, where it matters most. */
+.rt-trip__origin {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px;
+  min-width: 0;
+}
+.rt-trip__locate {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  color: var(--accent);
+}
+.rt-trip__locate > span:last-child {
+  display: none;
+}
+.rt-trip__locerr {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+/* Unplotted changes: the primary button shows it is the next step. */
+.rt-btn--primary[data-ready='true'] {
+  box-shadow: 0 0 0 3px var(--accent-soft), 0 0 0 1px var(--accent);
+}
+@media (pointer: coarse) {
+  .rt-trip__origin {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rt-trip__locate {
+    width: 100%;
+    height: 42px;
+    gap: 8px;
+    font-size: 14px;
+  }
+  .rt-trip__locate > span:last-child {
+    display: inline;
+  }
+}
+
+.rt-trip__optimize {
+  width: 100%;
+  margin-top: 6px;
+  height: 32px;
+  color: var(--accent);
+  border-color: var(--line);
+}
+.rt-range {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  height: 20px;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: none;
+  /* --f is the 0..1 position; --ti is half the thumb's width, so the fill ends at the thumb's centre. */
+  --ti: 6px;
+  --fill: calc(var(--ti) + var(--f, 0) * (100% - 2 * var(--ti)));
+}
+.rt-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--accent) 0 var(--fill),
+    var(--surface-3) var(--fill) 100%
+  );
+}
+.rt-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--surface-3);
+}
+.rt-range::-moz-range-progress {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.rt-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 12px;
+  height: 18px;
+  margin-top: -7px;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+  border-radius: 3px;
+}
+.rt-range::-moz-range-thumb {
+  width: 8px;
+  height: 14px;
+  background: var(--accent);
+  border: 2px solid var(--bg);
+  border-radius: 3px;
+}
+.rt-trip__pace {
+  font-size: 12px;
+}
+.rt-trip__pace b {
+  font-weight: 500;
+  color: var(--text);
+}
+.rt-trip__scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--text-faint);
+}
+.rt-trip__submit {
+  margin-top: 14px;
+}
+.rt-trip__hint {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-error {
+  margin: 8px 0 0;
+  padding: 7px 9px;
+  font-size: 12px;
+  color: var(--text);
+  border: 1px solid var(--hz-3);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------------ VehiclePanel */
+
+.rt-veh__body {
+  display: grid;
+  grid-template-columns: 136px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+.rt-veh__dial {
+  display: block;
+  width: 136px;
+  height: 136px;
+}
+.rt-veh__dial text {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  fill: var(--text-faint);
+}
+.rt-veh__dial text.is-north {
+  fill: var(--text);
+  font-weight: 700;
+}
+.rt-veh__rel {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 10px 0 0;
+  padding: 6px 9px;
+  font-size: 12px;
+  color: var(--text-dim);
+  background: var(--surface-2);
+  border-radius: var(--r-sm);
+}
+.rt-veh__rel b {
+  color: var(--text);
+  font-weight: 700;
+}
+.rt-veh__rel span {
+  font-size: 11px;
+}
+.rt-veh__winds {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.rt-veh__winds > div {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.rt-veh__winds dt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rt-veh__winds dt::before {
+  content: '';
+  width: 8px;
+  height: 2px;
+  background: var(--key, var(--text-faint));
+}
+.rt-veh__winds dd {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+.rt-veh__winds dd small {
+  margin-left: 3px;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+.rt-veh__row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin: 12px 0 0;
+}
+.rt-veh__row dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rt-veh__row dd.is-text {
+  font-family: var(--font-ui);
+  font-weight: 600;
+}
+.rt-reasons {
+  margin: 10px 0 0;
+  padding: 0 0 0 10px;
+  list-style: none;
+  border-left: 2px solid var(--hz, var(--hz-0));
+  font-size: 12px;
+  color: var(--text);
+}
+.rt-reasons li + li {
+  margin-top: 2px;
+}
+.rt-veh__none {
+  display: grid;
+  place-items: center;
+  min-height: 96px;
+  padding: 12px;
+  text-align: center;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rt-veh__none strong {
+  display: block;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.rt-veh__none span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+/* -------------------------------------------------------------- HazardList */
+
+.rt-exp__bar {
+  display: flex;
+  height: 8px;
+  background: var(--surface-3);
+  border-radius: 1px;
+  overflow: hidden;
+}
+.rt-exp__bar i {
+  display: block;
+  height: 100%;
+}
+.rt-exp__cells {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 1px;
+  margin: 8px 0 0;
+}
+.rt-exp__cells > div {
+  padding-left: 8px;
+  border-left: 2px solid var(--hz);
+}
+.rt-exp__cells dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  line-height: 1.3;
+}
+.rt-exp__cells dd span {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+.rt-exp__peak {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  margin-top: 10px;
+  padding: 7px 9px;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.rt-exp__peak:hover {
+  border-color: var(--text-faint);
+}
+.rt-exp__peak b {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--gust);
+}
+.rt-exp__note {
+  margin: 8px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.rt-sub {
+  margin: 16px 0 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+.rt-hzlist {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.rt-hz {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 10px;
+  width: 100%;
+  padding: 8px 10px 8px 11px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--hz);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.rt-hz:hover {
+  background: var(--surface-3);
+  border-color: var(--line);
+  border-left-color: var(--hz);
+}
+.rt-hz__label {
+  font-weight: 700;
+  font-size: 13px;
+}
+.rt-hz__level {
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--hz);
+  align-self: center;
+}
+.rt-hz__meta {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-hz__peaks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 11.5px;
+}
+.rt-hz__peaks span {
+  color: var(--text-dim);
+}
+
+.rt-alert {
+  padding: 8px 10px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+}
+.rt-alert[data-overlap='true'] {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+.rt-alert__top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+.rt-alert__event {
+  font-weight: 700;
+  font-size: 12.5px;
+}
+.rt-alert__sev {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hz, var(--text-dim));
+  white-space: nowrap;
+}
+.rt-alert__meta {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.rt-alert__actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+.rt-alert__actions .rt-btn {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.rt-alert__actions a,
+.rt-status a {
+  color: var(--text-dim);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rt-alert__actions a:hover,
+.rt-status a:hover {
+  color: var(--text);
+}
+.rt-alert__when {
+  color: var(--text);
+}
+.rt-alert[data-overlap='false'] .rt-alert__when {
+  color: var(--text-dim);
+}
+
+/* -------------------------------------------------------------- DataStatus */
+
+.rt-status details {
+  border-top: 1px solid var(--line-soft);
+}
+.rt-status summary {
+  display: grid;
+  grid-template-columns: 10px auto 1fr;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 0;
+  cursor: pointer;
+  list-style: none;
+}
+.rt-status summary::-webkit-details-marker {
+  display: none;
+}
+.rt-status summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid var(--text-faint);
+  border-bottom: 1.5px solid var(--text-faint);
+  transform: rotate(-45deg);
+  align-self: center;
+}
+.rt-status details[open] > summary::before {
+  transform: rotate(45deg);
+}
+.rt-status__sum {
+  justify-self: end;
+  text-align: right;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.rt-status__sum[data-tone='warn'] {
+  color: var(--hz-2);
+}
+.rt-status__sum[data-tone='bad'] {
+  color: var(--hz-3);
+}
+.rt-status__sum[data-tone='good'] {
+  color: var(--wind);
+}
+.rt-kv {
+  display: grid;
+  grid-template-columns: 104px 1fr;
+  gap: 4px 10px;
+  margin: 0 0 10px 18px;
+  font-size: 12px;
+}
+.rt-kv dt {
+  color: var(--text-dim);
+}
+.rt-kv dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.rt-kv dd.rt-num {
+  font-size: 11.5px;
+}
+.rt-status__note {
+  margin: 0 0 10px 18px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-status__errors {
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 4px;
+}
+.rt-status__errors li {
+  padding: 6px 9px;
+  font-size: 12px;
+  border: 1px solid var(--hz-3);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  overflow-wrap: anywhere;
+}
+.rt-status__disclaimer {
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-status__disclaimer strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------ LayerToggles */
+
+.rt-layers {
+  font-family: var(--font-ui);
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--panel-bg);
+  -webkit-backdrop-filter: var(--panel-blur);
+  backdrop-filter: var(--panel-blur);
+  box-shadow: var(--shadow);
+}
+.rt-layers__btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-faint);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.rt-layers__btn::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 1px;
+}
+.rt-layers__btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.rt-layers__btn:hover {
+  color: var(--text);
+  background: var(--surface-2);
+}
+.rt-layers__btn[aria-pressed='true'] {
+  color: var(--text);
+}
+.rt-layers__btn[aria-pressed='true']::before {
+  background: var(--key);
+  border-color: var(--key);
+}
+.rt-layers__sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 3px;
+  background: var(--line);
+}
+.rt-layers__mode {
+  display: inline-flex;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rt-layers__mode button {
+  height: 22px;
+  padding: 0 9px;
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.rt-layers__mode button:hover {
+  color: var(--text);
+}
+.rt-layers__mode button[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.rt-layers__mode button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ------------------------------------------------------------------ touch */
+/* Coarse pointers: 16px text in fields (iOS Safari zooms the page on focus below that), ~40px tap targets,
+   and slider thumbs that keep their slim look but can actually be grabbed. */
+@media (pointer: coarse) {
+  .rt-input {
+    height: 42px;
+    font-size: 16px;
+  }
+  .rt-input.rt-num {
+    font-size: 16px;
+  }
+  .rt-btn {
+    height: 40px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  .rt-btn--icon {
+    width: 40px;
+  }
+  .rt-btn--primary {
+    height: 46px;
+  }
+  .rt-combo__opt {
+    padding: 11px 10px;
+    font-size: 15px;
+  }
+  .rt-combo__busy {
+    top: 15px;
+  }
+  .rt-trip__way {
+    grid-template-columns: 1fr auto;
+  }
+  .rt-trip__way > .rt-combo {
+    grid-column: 1 / -1;
+  }
+  .rt-trip__stop {
+    width: 96px;
+  }
+  .rt-trip__stop span {
+    top: 14px;
+  }
+  .rt-trip__waybtns {
+    justify-content: flex-end;
+    gap: 2px;
+  }
+  .rt-trip__waybtns .rt-btn {
+    width: 40px;
+    height: 42px;
+    font-size: 16px;
+  }
+  .rt-trip__add {
+    height: 40px;
+    font-size: 13px;
+  }
+  .rt-trip__zone {
+    height: 42px;
+  }
+  .rt-trip__quick .rt-btn {
+    padding: 0 6px;
+  }
+  .rt-trip__scale .rt-btn {
+    height: 38px !important;
+    font-size: 11px !important;
+  }
+  .rt-alert__actions .rt-btn {
+    height: 38px;
+    padding: 0 12px;
+    font-size: 12.5px;
+  }
+  .rt-alert__actions a {
+    padding: 10px 0;
+  }
+  .rt-status summary {
+    padding: 13px 0;
+  }
+  .rt-range {
+    height: 40px;
+    --ti: 16px;
+  }
+  .rt-range::-webkit-slider-thumb {
+    width: 32px;
+    height: 36px;
+    margin-top: -16px;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(var(--accent), var(--accent)) center / 12px 20px no-repeat;
+  }
+  .rt-range::-moz-range-thumb {
+    width: 32px;
+    height: 36px;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(var(--accent), var(--accent)) center / 12px 20px no-repeat;
+  }
+}
+
+/* LayerToggles on phones: one button that opens the list, so the cluster doesn't cover the map. */
+.rt-layers__menu {
+  display: none;
+}
+.rt-layers__items {
+  display: contents;
+}
+@media (max-width: 520px) {
+  .rt-layers {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 4px;
+  }
+  .rt-layers__menu {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    align-self: flex-end;
+    height: 40px;
+    padding: 0 12px;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    background: transparent;
+    border: 0;
+    border-radius: var(--r-sm);
+    cursor: pointer;
+  }
+  .rt-layers__menu:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+  .rt-layers__dots {
+    display: inline-flex;
+    gap: 3px;
+  }
+  .rt-layers__dots i {
+    width: 7px;
+    height: 7px;
+    border-radius: 1px;
+    background: var(--key);
+  }
+  .rt-layers__dots b {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+  .rt-layers__items {
+    display: none;
+  }
+  .rt-layers[data-open='true'] .rt-layers__items {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 2px;
+    width: 236px;
+    max-height: calc(100dvh - var(--sheet-h, 56dvh) - 76px);
+    overflow-y: auto;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+  .rt-layers__items > :not(.rt-layers__btn),
+  .rt-layers__items > .rt-layers__btn:last-child {
+    grid-column: 1 / -1;
+  }
+  .rt-layers__items > .rt-layers__sep ~ .rt-layers__sep {
+    display: none;
+  }
+  .rt-layers__btn {
+    height: 42px;
+    font-size: 14px;
+  }
+  .rt-layers__sep {
+    width: auto;
+    height: 1px;
+    margin: 3px 0;
+  }
+  .rt-layers__mode {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .rt-layers__mode button {
+    height: 38px;
+    font-size: 13px;
+  }
+  .rt-layers__hint {
+    display: block;
+    margin: 2px 4px 4px;
+    max-width: 220px;
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: var(--text-dim);
+  }
+}
+.rt-layers__hint {
+  display: none;
+}
+@media (max-width: 520px) {
+  .rt-layers__hint {
+    display: block;
+  }
+}
+
+/* Radar toggle: a live observation, set apart from the forecast layers by its tag. */
+.rt-layers__live {
+  padding: 0 4px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  line-height: 13px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  border: 1px solid currentColor;
+  border-radius: 2px;
+}
+.rt-layers__btn[aria-pressed='true'] .rt-layers__live {
+  color: var(--hz-1);
+}
+.rt-layers__btn--live small {
+  display: none;
+}
+@media (max-width: 520px) {
+  /* Follow fills the sixth cell of the layer grid; everything else drops below it. */
+  .rt-layers__items > .rt-layers__btn--live,
+  .rt-layers__items > .rt-layers__sep,
+  .rt-layers__items > .rt-layers__mode,
+  .rt-layers__items > .rt-layers__hint {
+    order: 1;
+  }
+  .rt-layers__items > .rt-layers__btn:last-child {
+    grid-column: auto;
+  }
+  .rt-layers .rt-layers__btn--live {
+    display: grid;
+    grid-template-columns: auto auto 1fr;
+    justify-items: start;
+    height: auto;
+    min-height: 42px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    text-align: left;
+  }
+  .rt-layers__btn--live small {
+    display: block;
+    grid-column: 2 / -1;
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.3;
+    color: var(--text-dim);
+  }
+  .rt-layers__items > .rt-layers__btn--live {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ----------------------------------------------------- ForecastSourceSwitch */
+.rt-src {
+  padding-top: 12px;
+  padding-bottom: 12px;
+}
+.rt-src__head {
+  margin-bottom: 6px;
+}
+.rt-src__seg {
+  display: flex;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+}
+.rt-src__opt {
+  flex: 1 1 auto;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-dim);
+  background: transparent;
+  border: 0;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.rt-src__opt:hover {
+  color: var(--text);
+}
+.rt-src__opt[aria-pressed='true'] {
+  color: var(--accent-ink);
+  background: var(--accent);
+}
+.rt-src__opt[data-standin='true'] {
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--hz-2);
+}
+.rt-src__opt[data-standin='true'] .rt-src__tag {
+  color: var(--hz-2);
+  opacity: 1;
+}
+.rt-src__dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.rt-src__dot[data-status='ready'] {
+  background: currentColor;
+}
+.rt-src__dot[data-status='partial'] {
+  background: linear-gradient(to right, currentColor 50%, transparent 50%);
+}
+.rt-src__dot[data-status='unavailable'] {
+  border-radius: 0;
+  border-width: 0;
+  background:
+    linear-gradient(45deg, transparent 42%, currentColor 42% 58%, transparent 58%),
+    linear-gradient(-45deg, transparent 42%, currentColor 42% 58%, transparent 58%);
+}
+.rt-src__tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  opacity: 0.85;
+}
+.rt-src__line {
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+.rt-src__line b {
+  font-weight: 600;
+  color: var(--text);
+}
+.rt-src__line[data-tone='warn'] b {
+  color: var(--hz-2);
+}
+@media (pointer: coarse) {
+  .rt-src__opt {
+    min-height: 42px;
+    font-size: 13.5px;
+  }
+}
+
+.rt-status__note--warn {
+  padding-left: 8px;
+  color: var(--text);
+  border-left: 2px solid var(--hz-2);
+}
+
+.rt-livetag {
+  margin-left: 8px;
+  padding: 0 5px;
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  line-height: 14px;
+  color: var(--accent-ink);
+  background: var(--wind);
+  border-radius: 2px;
+  vertical-align: 1px;
+}

@@ -1,0 +1,38 @@
+/* Shared design tokens. Night-drive instrument cluster: ink-black surfaces, sodium-amber accent,
+   mono numerals for instruments. Every component uses these; do not hardcode colors elsewhere. */
+:root {
+  --bg: #07090d;
+  --surface: #0e1218;
+  --surface-2: #151b24;
+  --surface-3: #1d2531;
+  --line: #263041;
+  --line-soft: #1a212c;
+  --text: #e9edf3;
+  --text-dim: #93a0b4;
+  --text-faint: #5d6a7e;
+
+  --accent: #ffb020; /* sodium amber: vehicle, playhead, primary action */
+  --accent-ink: #1a1000;
+  --accent-soft: rgba(255, 176, 32, 0.14);
+
+  --wind: #5ee0d0; /* sustained wind */
+  --gust: #ff7a59; /* gusts */
+  --precip: #4aa3ff;
+  --temp: #c9a2ff;
+
+  --hz-0: #3a4658;
+  --hz-1: #e8d44d; /* watch */
+  --hz-2: #ff9a3c; /* caution */
+  --hz-3: #ff4d5e; /* severe */
+
+  --font-ui: 'Archivo', 'Helvetica Neue', system-ui, sans-serif;
+  --font-display: 'Archivo', 'Helvetica Neue', system-ui, sans-serif; /* use font-stretch: 125% + weight 800 for display */
+  --font-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+
+  --r-sm: 4px;
+  --r-md: 8px;
+  --r-lg: 12px;
+  --shadow: 0 10px 40px rgba(0, 0, 0, 0.55);
+  --panel-blur: blur(14px) saturate(140%);
+  --panel-bg: rgba(10, 13, 19, 0.86);
+}

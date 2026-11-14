@@ -1,0 +1,102 @@
+/* Directions panel: coarse steps (highway changes), not turn-by-turn. */
+
+.rt-dir__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: 340px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-sm);
+}
+.rt-dir__list li + li {
+  border-top: 1px solid var(--line-soft);
+}
+.rt-dir__row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 2px 9px;
+  width: 100%;
+  padding: 8px 10px 8px 8px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.rt-dir__row:hover {
+  background: var(--surface-2);
+}
+.rt-dir__row:focus-visible {
+  outline-offset: -2px;
+}
+.rt-dir__row[data-state='current'] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.rt-dir__row[data-state='past'] {
+  color: var(--text-dim);
+}
+.rt-dir__glyph {
+  grid-row: 1 / 3;
+  padding-top: 1px;
+  color: var(--text-dim);
+}
+.rt-dir__row[data-state='current'] .rt-dir__glyph {
+  color: var(--accent);
+}
+.rt-dir__text {
+  font-size: 12.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* Shield-like chip for the road being joined. */
+.rt-dir__road {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 5px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 16px;
+  white-space: nowrap;
+  color: var(--text);
+  border: 1.5px solid var(--text-dim);
+  border-radius: 3px;
+  vertical-align: 1px;
+}
+.rt-dir__road[data-class='interstate'] {
+  border-color: var(--precip);
+  border-radius: 3px 3px 7px 7px;
+}
+.rt-dir__road[data-class='us'] {
+  border-color: var(--text);
+}
+.rt-dir__at {
+  display: grid;
+  justify-items: end;
+  align-content: start;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.rt-dir__at span {
+  font-size: 10.5px;
+  color: var(--text-dim);
+}
+.rt-dir__stay {
+  grid-column: 2 / -1;
+  font-size: 11px;
+  color: var(--text-dim);
+}
+@media (pointer: coarse) {
+  .rt-dir__row {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  .rt-dir__text {
+    font-size: 13.5px;
+  }
+}

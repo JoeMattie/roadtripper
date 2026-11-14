@@ -1,0 +1,229 @@
+/* RoadConditions panel (Drive tab). Shared primitives come from panels.css. */
+
+.rt-roads__busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-road__group {
+  margin-top: 14px;
+}
+.rt-road__group:first-of-type {
+  margin-top: 0;
+}
+.rt-road__group h3 {
+  margin: 0;
+}
+.rt-road__hint {
+  margin: -2px 0 6px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.rt-road {
+  background: var(--surface-2);
+  border: 1px solid var(--line-soft);
+  border-left: 3px solid var(--hz);
+  border-radius: var(--r-sm);
+}
+.rt-road[data-tone='inactive'] {
+  background: var(--surface);
+}
+.rt-road[data-sev='closed'] {
+  border-color: var(--hz-3);
+}
+.rt-road__main {
+  display: grid;
+  grid-template-columns: 20px 1fr;
+  gap: 2px 8px;
+  width: 100%;
+  padding: 8px 10px 4px 9px;
+  font: inherit;
+  text-align: left;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+.rt-road__main:hover {
+  background: var(--surface-3);
+}
+.rt-road__main > :not(.rt-road__glyph) {
+  grid-column: 2;
+  min-width: 0;
+}
+.rt-road__glyph {
+  grid-row: 1 / 3;
+  padding-top: 1px;
+  color: var(--text-dim);
+}
+.rt-road[data-sev='closed'] .rt-road__glyph {
+  color: var(--hz-3);
+}
+.rt-road[data-sev='major'] .rt-road__glyph {
+  color: var(--hz-2);
+}
+.rt-road__kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.rt-road__sev {
+  padding: 0 5px;
+  font-family: var(--font-display);
+  font-stretch: 125%;
+  font-weight: 800;
+  line-height: 14px;
+  color: var(--hz);
+  border: 1px solid var(--hz);
+  border-radius: 2px;
+}
+.rt-road[data-sev='closed'] .rt-road__sev {
+  color: var(--accent-ink);
+  background: var(--hz-3);
+}
+.rt-road__title {
+  font-size: 13px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.rt-road__where {
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+.rt-road__when {
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-dim);
+}
+.rt-road__when b {
+  font-weight: 700;
+  color: var(--text);
+}
+.rt-road[data-tone='active'] .rt-road__when b {
+  color: var(--accent);
+}
+.rt-road[data-tone='inactive'] .rt-road__title,
+.rt-road[data-tone='inactive'] .rt-road__when b {
+  color: var(--text-dim);
+}
+.rt-road__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 12px;
+  padding: 0 10px 6px 37px;
+  font-size: 11.5px;
+  color: var(--text-faint);
+}
+.rt-road__more {
+  padding: 3px 0;
+  font: inherit;
+  color: var(--text-dim);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.rt-road__more:hover,
+.rt-road__foot a:hover {
+  color: var(--text);
+}
+.rt-road__foot a {
+  color: var(--text-dim);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rt-road__src {
+  margin-right: auto;
+}
+.rt-road__desc {
+  margin: 0;
+  padding: 0 10px 9px 37px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.rt-roads__all {
+  width: 100%;
+  margin-top: 8px;
+}
+
+.rt-roads__sources {
+  margin: 14px 0 0;
+  padding: 8px 0 0;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  border-top: 1px solid var(--line-soft);
+  font-size: 12px;
+}
+.rt-roads__sources li {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 1px 10px;
+}
+.rt-roads__srcname {
+  font-weight: 600;
+}
+.rt-roads__srcstatus {
+  font-size: 11.5px;
+  color: var(--wind);
+}
+.rt-roads__sources li[data-status='partial'] .rt-roads__srcstatus,
+.rt-roads__sources li[data-status='needsKey'] .rt-roads__srcstatus {
+  color: var(--hz-2);
+}
+.rt-roads__sources li[data-status='unavailable'] .rt-roads__srcstatus {
+  color: var(--hz-3);
+}
+.rt-roads__sources li[data-status='notOnRoute'] .rt-roads__srcstatus {
+  color: var(--text-dim);
+}
+.rt-roads__srcnote {
+  grid-column: 1 / -1;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .rt-road__main {
+    padding-top: 10px;
+  }
+  .rt-road__more,
+  .rt-road__foot a {
+    padding: 10px 0;
+  }
+  .rt-road__foot {
+    font-size: 12.5px;
+  }
+}
+
+.rt-roads__cams {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 12px;
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.rt-roads__cams b {
+  font-weight: 500;
+}
+.rt-roads__camlinks {
+  display: inline-flex;
+  gap: 14px;
+}
