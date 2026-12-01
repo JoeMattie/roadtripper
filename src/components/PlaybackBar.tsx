@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { LiveState, TripTimeline, VehicleState } from '../types';
 import { DEFAULT_TZ, fmtClock, fmtDay, fmtDuration, fmtLocal, localHour, miles, mph } from '../lib/format';
-import { stopPhrase, zoneAbbr } from './ui';
+import { stopPhrase, tripScale, zoneAbbr } from './ui';
 import './panels.css';
 import './dock.css';
 
@@ -83,8 +83,10 @@ export default function PlaybackBar(props: {
   const tz = timezone || timeline?.plan.origin.timezone || DEFAULT_TZ;
   const depart = timeline?.departUtcMs ?? 0;
   const arrive = timeline?.arriveUtcMs ?? 0;
-  const span = Math.max(1, arrive - depart);
   const t = vehicle ? Math.min(arrive, Math.max(depart, vehicle.tMs)) : depart;
+  // Same axis as the route chart under it: nights squeezed, so thumb and playhead line up.
+  const scale = useMemo(() => (timeline ? tripScale(timeline) : null), [timeline]);
+  const SCRUB_STEPS = 10_000;
   const ready = !!timeline && !!vehicle;
 
   // Keyboard: Space toggles play, Left/Right step the clock (Shift for a bigger step).
@@ -307,17 +309,17 @@ export default function PlaybackBar(props: {
         <input
           className="rt-range rt-play__range"
           type="range"
-          min={depart}
-          max={arrive}
-          step={60_000}
-          value={t}
+          min={0}
+          max={SCRUB_STEPS}
+          step={1}
+          value={scale ? Math.round(scale.frac(t) * SCRUB_STEPS) : 0}
           disabled={!ready || locked}
           data-live={locked}
           title={locked ? LOCKED_TITLE : undefined}
-          style={{ '--f': (t - depart) / span } as CSSProperties}
+          style={{ '--f': scale ? scale.frac(t) : 0 } as CSSProperties}
           aria-label="Trip time"
           aria-valuetext={ready ? `${fmtLocal(t, tz)}, ${fmtDuration((t - depart) / 1000)} elapsed` : 'No route'}
-          onChange={(e) => onSeek(Number(e.target.value))}
+          onChange={(e) => scale && onSeek(scale.time(Number(e.target.value) / SCRUB_STEPS))}
         />
       </div>
      </div>

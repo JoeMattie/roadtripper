@@ -132,3 +132,54 @@ export function stopPhrase(stop: StopEvent): string {
   if (o.reason === 'hours') return `Night ${o.night}${where}, day's driving done`;
   return stop.distM === 0 ? `Waiting for daylight${where}` : `Night ${o.night}${where}, parked for the dark`;
 }
+
+/** Width each overnight stop gets on the chart and the trip scrubber, in hours of driving time. */
+const NIGHT_SHOWN_MS = 3_600_000;
+
+/**
+ * Time axis for the route chart and the trip scrubber, shared so the scrubber thumb and the chart's
+ * playhead line up. Driving time is linear; each overnight stop is squeezed to the width of one hour,
+ * so a three-day trip is not mostly nights. `frac` maps a time to 0..1 across the trip, `time` back.
+ */
+export interface TripScale {
+  frac: (tMs: number) => number;
+  time: (f: number) => number;
+  /** Overnight stops as they appear on the axis. */
+  nights: { arriveUtcMs: number; departUtcMs: number }[];
+  /** Length of the axis in display milliseconds (driving and short stops, plus an hour per night). */
+  shownMs: number;
+}
+
+export function tripScale(timeline: TripTimeline): TripScale {
+  const depart = timeline.departUtcMs;
+  const arrive = timeline.arriveUtcMs;
+  const nights = timeline.stops
+    .filter((s) => s.overnight && s.departUtcMs - s.arriveUtcMs > NIGHT_SHOWN_MS)
+    .map((s) => ({ arriveUtcMs: s.arriveUtcMs, departUtcMs: s.departUtcMs }));
+  /** Display ms from departure to t. */
+  const shown = (t: number) => {
+    let v = t - depart;
+    for (const n of nights) {
+      const len = n.departUtcMs - n.arriveUtcMs;
+      if (t >= n.departUtcMs) v -= len - NIGHT_SHOWN_MS;
+      else if (t > n.arriveUtcMs) v -= (t - n.arriveUtcMs) * (1 - NIGHT_SHOWN_MS / len);
+    }
+    return v;
+  };
+  const shownMs = Math.max(1, shown(arrive));
+  const frac = (t: number) => Math.min(1, Math.max(0, shown(Math.min(arrive, Math.max(depart, t))) / shownMs));
+  const time = (f: number) => {
+    let v = Math.min(1, Math.max(0, f)) * shownMs;
+    let t = depart;
+    for (const n of nights) {
+      const before = n.arriveUtcMs - t; // driving time up to this night
+      if (v <= before) return t + v;
+      v -= before;
+      if (v <= NIGHT_SHOWN_MS) return n.arriveUtcMs + (v / NIGHT_SHOWN_MS) * (n.departUtcMs - n.arriveUtcMs);
+      v -= NIGHT_SHOWN_MS;
+      t = n.departUtcMs;
+    }
+    return Math.min(arrive, t + v);
+  };
+  return { frac, time, nights, shownMs };
+}

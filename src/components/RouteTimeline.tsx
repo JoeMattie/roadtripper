@@ -18,7 +18,7 @@ import {
   mph,
   wmoLabel,
 } from '../lib/format';
-import { fmtWindow, loadingText, stopPhrase, sunAltitudeDeg, tzAtSample, zoneAbbr } from './ui';
+import { fmtWindow, loadingText, stopPhrase, sunAltitudeDeg, tripScale, tzAtSample, zoneAbbr } from './ui';
 import Busy from './Busy';
 import './panels.css';
 import './dock.css';
@@ -51,12 +51,13 @@ function runs(n: number, pred: (i: number) => boolean): Run[] {
   return out;
 }
 
-/** Polyline path that breaks at nulls (never bridges missing data). */
-function linePath(xs: number[], vs: Num[], y: (v: number) => number): string {
+/** Polyline path that breaks at nulls (never bridges missing data) and before samples in `breaks` (after a night). */
+function linePath(xs: number[], vs: Num[], y: (v: number) => number, breaks?: Set<number>): string {
   let d = '';
   let pen = false;
   for (let i = 0; i < vs.length; i++) {
     const v = vs[i];
+    if (breaks?.has(i)) pen = false;
     if (v == null) {
       pen = false;
       continue;
@@ -67,9 +68,19 @@ function linePath(xs: number[], vs: Num[], y: (v: number) => number): string {
   return d;
 }
 
-function areaPath(xs: number[], vs: Num[], y: (v: number) => number, y0: number): string {
+function areaPath(xs: number[], vs: Num[], y: (v: number) => number, y0: number, breaks?: Set<number>): string {
   let d = '';
+  const pieces: Run[] = [];
   for (const r of runs(vs.length, (i) => vs[i] != null)) {
+    let a = r.a;
+    for (let i = r.a + 1; i <= r.b; i++) {
+      if (!breaks?.has(i)) continue;
+      pieces.push({ a, b: i - 1 });
+      a = i;
+    }
+    pieces.push({ a, b: r.b });
+  }
+  for (const r of pieces) {
     d += `M${xs[r.a].toFixed(1)},${y0}`;
     for (let i = r.a; i <= r.b; i++) d += `L${xs[i].toFixed(1)},${y(vs[i] as number).toFixed(1)}`;
     d += `L${xs[r.b].toFixed(1)},${y0}Z`;
@@ -142,15 +153,31 @@ export default function RouteTimeline(props: {
     const compact = W < COMPACT_W;
     const { samples, departUtcMs: depart, arriveUtcMs: arrive } = timeline;
     const n = samples.length;
-    const span = Math.max(1, arrive - depart);
+    const scale = tripScale(timeline);
+    const span = scale.shownMs;
     const PW = W - GL - GR;
-    const x = (t: number) => GL + ((t - depart) / span) * PW;
+    const x = (t: number) => GL + scale.frac(t) * PW;
     const ts = samples.map((s) => s.etaUtcMs);
     const xs = ts.map(x);
     const sw: (SampleWeather | null)[] = samples.map((_, i) => routeWeather?.samples[i] ?? null);
     const tzs = samples.map((_, i) => tzAtSample(i, routeWeather, timeline));
-    // Each sample owns the time from the midpoint before it to the midpoint after it.
-    const edge = (i: number) => (i <= 0 ? x(depart) : i >= n ? x(arrive) : (xs[i - 1] + xs[i]) / 2);
+    // The night (if any) between sample i - 1 and sample i: lines break there and neither sample's span crosses it.
+    const nightBefore = samples.map((_, i) =>
+      i === 0 ? undefined : scale.nights.find((nt) => nt.arriveUtcMs >= ts[i - 1] && nt.departUtcMs <= ts[i]),
+    );
+    const breaks = new Set(nightBefore.flatMap((nt, i) => (nt ? [i] : [])));
+    // Each sample owns the time from the midpoint before it to the midpoint after it, stopping at a night.
+    const edge = (i: number) => {
+      if (i <= 0) return x(depart);
+      if (i >= n) return x(arrive);
+      const nt = nightBefore[i];
+      return nt ? x(nt.departUtcMs) : (xs[i - 1] + xs[i]) / 2;
+    };
+    const end = (i: number) => {
+      if (i >= n - 1) return x(arrive);
+      const nt = nightBefore[i + 1];
+      return nt ? x(nt.arriveUtcMs) : (xs[i] + xs[i + 1]) / 2;
+    };
 
     // Vertical layout
     const axisY = 11;
@@ -228,6 +255,20 @@ export default function RouteTimeline(props: {
     let prevAbbr = '';
     const HALF = 1800_000;
     for (let t = Math.ceil(depart / HALF) * HALF; t <= arrive; t += HALF) {
+      const inNight = scale.nights.find((nt) => t > nt.arriveUtcMs && t < nt.departUtcMs);
+      if (inNight) {
+        // The night is squeezed to a sliver: no hour ticks in it, and the morning gets the day's name.
+        const morning = inNight.departUtcMs;
+        const mtz = tzs[nearestIndex(ts, morning)] || DEFAULT_TZ;
+        const last = ticks[ticks.length - 1];
+        if (!last || last.x < x(morning) - 1) {
+          if (last && x(morning) - last.x < 46) ticks.pop();
+          ticks.push({ x: x(morning), label: fmtLocal(morning, mtz, false).split(' ')[0], midnight: true });
+          prevAbbr = zoneAbbr(morning, mtz);
+        }
+        t = Math.floor(inNight.departUtcMs / HALF) * HALF;
+        continue;
+      }
       const tz = tzs[nearestIndex(ts, t)] || DEFAULT_TZ;
       const lh = localHour(t, tz);
       if (Math.abs(lh - Math.round(lh)) > 0.01) continue;
@@ -252,7 +293,7 @@ export default function RouteTimeline(props: {
 
     const arrows: { x: number; dir: number }[] = [];
     for (let px = GL + 13; px < W - GR - 6; px += 26) {
-      const i = nearestIndex(ts, depart + ((px - GL) / PW) * span);
+      const i = nearestIndex(ts, scale.time((px - GL) / PW));
       const dir = sw[i]?.wx?.windDirDeg;
       if (dir != null && Math.abs(xs[i] - px) < 26) arrows.push({ x: px, dir });
     }
@@ -269,11 +310,11 @@ export default function RouteTimeline(props: {
             (al.endsUtcMs == null || ts[i] <= al.endsUtcMs),
         ),
       );
-      for (const r of runs(n, (i) => inWindow.has(i))) alertSpans.push({ alert: al, x0: edge(r.a), x1: edge(r.b + 1) });
+      for (const r of runs(n, (i) => inWindow.has(i))) alertSpans.push({ alert: al, x0: edge(r.a), x1: end(r.b) });
     }
 
     return {
-      GL, GR, compact, n, depart, arrive, span, PW, x, ts, xs, sw, tzs, edge,
+      GL, GR, compact, n, depart, arrive, span, PW, x, ts, xs, sw, tzs, edge, end, breaks, scale,
       axisY, sunY, hzY, hzH, alY, top, bottom, lanes, windPlotH, arrowH,
       gust, wind, precip, prob, temp, hasTemp,
       windMax, precipMax, tMin, tMax, yWind, yPrecip, yProb, yTemp,
@@ -314,7 +355,7 @@ export default function RouteTimeline(props: {
         <rect x={GL} y={m.sunY} width={m.PW} height={2} fill="var(--accent)" opacity="0.75" />
         {m.night.map((r) => {
           const x0 = m.edge(r.a);
-          const w = m.edge(r.b + 1) - x0;
+          const w = m.end(r.b) - x0;
           return (
             <g key={`n${r.a}`}>
               <rect x={x0} y={m.sunY} width={w} height={2} fill="var(--line)" />
@@ -350,14 +391,14 @@ export default function RouteTimeline(props: {
         {/* hazard bands: faint through the lanes, solid in the strip */}
         {hazardSegments.map((s) => {
           const x0 = m.edge(s.startIndex);
-          const w = Math.max(3, m.edge(s.endIndex + 1) - x0);
+          const w = Math.max(3, m.end(s.endIndex) - x0);
           return <rect key={s.id} x={x0} y={m.top} width={w} height={plotH} fill={`var(--hz-${s.level})`} opacity="0.09" />;
         })}
 
         {/* wind */}
-        <path d={areaPath(m.xs, m.wind, m.yWind, m.lanes.wind.y + m.windPlotH)} fill="var(--wind)" opacity="0.14" />
-        <path d={linePath(m.xs, m.wind, m.yWind)} fill="none" stroke="var(--wind)" strokeWidth="1.5" strokeLinejoin="round" />
-        <path d={linePath(m.xs, m.gust, m.yWind)} fill="none" stroke="var(--gust)" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d={areaPath(m.xs, m.wind, m.yWind, m.lanes.wind.y + m.windPlotH, m.breaks)} fill="var(--wind)" opacity="0.14" />
+        <path d={linePath(m.xs, m.wind, m.yWind, m.breaks)} fill="none" stroke="var(--wind)" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d={linePath(m.xs, m.gust, m.yWind, m.breaks)} fill="none" stroke="var(--gust)" strokeWidth="1.5" strokeLinejoin="round" />
         {m.arrows.map((a, i) => (
           <path
             key={i}
@@ -371,14 +412,14 @@ export default function RouteTimeline(props: {
         {m.precip.map((v, i) => {
           if (v == null || v <= 0) return null;
           const x0 = m.edge(i);
-          const w = Math.max(1, m.edge(i + 1) - x0 - (m.edge(i + 1) - x0 > 4 ? 1 : 0));
+          const w = Math.max(1, m.end(i) - x0 - (m.end(i) - x0 > 4 ? 1 : 0));
           const y = m.yPrecip(v);
           return <rect key={i} x={x0} y={y} width={w} height={m.lanes.precip.y + m.lanes.precip.h - y} fill="var(--precip)" />;
         })}
-        <path d={linePath(m.xs, m.prob, m.yProb)} fill="none" stroke="var(--precip)" strokeWidth="1" strokeDasharray="2 3" opacity="0.6" />
+        <path d={linePath(m.xs, m.prob, m.yProb, m.breaks)} fill="none" stroke="var(--precip)" strokeWidth="1" strokeDasharray="2 3" opacity="0.6" />
 
         {/* temperature */}
-        <path d={linePath(m.xs, m.temp, m.yTemp)} fill="none" stroke="var(--temp)" strokeWidth="1.5" strokeLinejoin="round" />
+        <path d={linePath(m.xs, m.temp, m.yTemp, m.breaks)} fill="none" stroke="var(--temp)" strokeWidth="1.5" strokeLinejoin="round" />
 
         {/* stops */}
         {timeline.stops.map((s) => {
@@ -409,7 +450,7 @@ export default function RouteTimeline(props: {
         {/* no-forecast gaps: hatched, never zero */}
         {!pending && m.gaps.map((r) => {
           const x0 = m.edge(r.a);
-          const w = m.edge(r.b + 1) - x0;
+          const w = m.end(r.b) - x0;
           const label = routeWeather ? 'No forecast' : 'Forecast not loaded';
           return (
             <g key={`g${r.a}`}>
@@ -500,7 +541,7 @@ export default function RouteTimeline(props: {
   const tAt = (clientX: number, target: Element) => {
     const rect = target.getBoundingClientRect();
     const f = Math.min(1, Math.max(0, (clientX - rect.left - GL) / m.PW));
-    return m.depart + f * m.span;
+    return m.scale.time(f);
   };
   // Mouse / pen: press seeks at once and drag scrubs. Touch: a tap seeks, a horizontal drag scrubs, and a
   // vertical drag is left to the browser (touch-action: pan-y) so the chart never traps the pane's scroll.
@@ -559,7 +600,7 @@ export default function RouteTimeline(props: {
       e.etaUtcMs <= m.arrive &&
       (e.activeAtEta === true || (e.activeAtEta === null && (e.kind === 'closure' || e.kind === 'chainControl' || e.severity === 'closed' || e.severity === 'major'))),
   );
-  const hRoads = hi != null ? roadMarks.filter((e) => Math.abs(m.x(e.etaUtcMs) - hx) <= Math.max(4, (m.edge(hi + 1) - m.edge(hi)) / 2)).map((e) => e.title) : [];
+  const hRoads = hi != null ? roadMarks.filter((e) => Math.abs(m.x(e.etaUtcMs) - hx) <= Math.max(4, (m.end(hi) - m.edge(hi)) / 2)).map((e) => e.title) : [];
   const hAlerts = hi != null ? m.alertSpans.filter((s) => hx >= s.x0 && hx <= s.x1).map((s) => s.alert.event) : [];
 
   const tipBody = hi != null && (
@@ -661,7 +702,7 @@ export default function RouteTimeline(props: {
           {/* hazard strip: click or Enter jumps to the worst point */}
           {hazardSegments.map((s) => {
             const x0 = m.edge(s.startIndex);
-            const w = Math.max(5, m.edge(s.endIndex + 1) - x0);
+            const w = Math.max(5, m.end(s.endIndex) - x0);
             const tz = m.tzs[Math.min(m.n - 1, s.startIndex)];
             const hitW = coarse ? 30 : 5;
             return (
