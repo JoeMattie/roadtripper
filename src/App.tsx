@@ -289,6 +289,7 @@ export default function App() {
       sourceLabel={sourceLabel}
       roadEvents={roadEvents}
       directions={trip.route?.directions}
+      elevation={trip.elevation}
     />
   );
 

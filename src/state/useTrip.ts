@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AlertsResult,
+  ElevationProfile,
   ForecastMeta,
   ForecastSourceId,
   ForecastSourceStatus,
@@ -25,6 +26,7 @@ import { fetchHrrrWeatherGrid, planHrrrRequest, type HrrrBox, type HrrrWeatherGr
 import { fetchAlerts, realignAlerts } from '../lib/weather/alerts';
 import { fetchNwsPointForecasts } from '../lib/weather/nws';
 import { fetchRoadConditions, realignRoadConditions } from '../lib/roads';
+import { fetchElevationProfile } from '../lib/elevation';
 
 export type GridStatus = 'idle' | 'loading' | 'ready' | 'error';
 
@@ -51,6 +53,9 @@ export interface TripData {
   /** State DOT road conditions matched to the route, realigned to the current departure. */
   roads: RoadConditionsResult | null;
   roadsLoading: boolean;
+  /** Ground elevation along the route, with its steep grades. Depends on the road only, not on time. */
+  elevation: ElevationProfile | null;
+  elevationLoading: boolean;
   busy: boolean;
   error: string | null;
   errors: string[];
@@ -141,6 +146,8 @@ export function useTrip(initialPlan: TripPlan): TripData {
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [roadsRaw, setRoadsRaw] = useState<RoadConditionsResult | null>(null);
   const [roadsLoading, setRoadsLoading] = useState(false);
+  const [elevation, setElevation] = useState<ElevationProfile | null>(null);
+  const [elevationLoading, setElevationLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -278,6 +285,14 @@ export function useTrip(initialPlan: TripPlan): TripData {
           .then((res) => !ac.signal.aborted && setAlertsRaw(res))
           .catch((e) => !isAbort(e) && !ac.signal.aborted && addError(`Alerts: ${msg(e)}`))
           .finally(() => !ac.signal.aborted && setAlertsLoading(false));
+
+        // Cached per road geometry, so a departure-only re-route on the same road costs nothing.
+        if (!keepWeather) setElevation(null);
+        setElevationLoading(true);
+        fetchElevationProfile(r, ac.signal)
+          .then((p) => !ac.signal.aborted && setElevation(p))
+          .catch((e) => !isAbort(e) && !ac.signal.aborted && addError(`Elevation: ${msg(e)}`))
+          .finally(() => !ac.signal.aborted && setElevationLoading(false));
 
         if (!keepWeather) setRoadsRaw(null);
         setRoadsLoading(true);
@@ -544,6 +559,8 @@ export function useTrip(initialPlan: TripPlan): TripData {
     alertsLoading,
     roads,
     roadsLoading,
+    elevation,
+    elevationLoading,
     busy,
     error,
     errors,

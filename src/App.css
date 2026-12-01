@@ -1,7 +1,7 @@
 /* Shell layout only: full-bleed map, floating sidebar, floating dock. Panels style themselves. */
 .app {
   --sidebar-w: 388px;
-  --dock-h: 300px;
+  --dock-h: 340px;
   --gap: 12px;
   position: fixed;
   inset: 0;
@@ -461,7 +461,7 @@
 }
 /* The chart pane fills the sheet body instead of scrolling. */
 .app__scroll--chart {
-  --rt-timeline-h: 144px; /* leaves room for the readout (three rows plus an alert line) above the chart */
+  --rt-timeline-h: 168px; /* leaves room for the readout (three rows plus an alert line) above the chart */
   display: flex;
   flex-direction: column;
   overflow: hidden;

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, ReactNode } from 'react';
-import type { HazardSegment, RoadEvent, RouteDirection, RouteWeather, SampleWeather, TripTimeline, WxAlert } from '../types';
+import type { ElevationProfile, GradeSegment, HazardSegment, RoadEvent, RouteDirection, RouteWeather, SampleWeather, TripTimeline, WxAlert } from '../types';
 import { timeAtDist } from '../lib/timeline';
 import {
   DEFAULT_TZ,
   HAZARD_LABEL,
   compass,
   degF,
+  feet,
   fmtClock,
+  fmtFeet,
   fmtLocal,
   fmtMph,
   fmtPrecip,
@@ -137,8 +139,10 @@ export default function RouteTimeline(props: {
   sourceLabel?: string;
   /** Coarse directions. Where the highway changes gets a tick and the road name, when the chart is tall enough. */
   directions?: RouteDirection[];
+  /** Ground elevation along the route, drawn in the bottom lane with its steep grades marked. */
+  elevation?: ElevationProfile | null;
 }) {
-  const { timeline, routeWeather, hazardSegments, alerts, simTimeMs, onSeek, roadEvents, loading = false, sourceLabel, directions } = props;
+  const { timeline, routeWeather, hazardSegments, alerts, simTimeMs, onSeek, roadEvents, loading = false, sourceLabel, directions, elevation } = props;
   /** Nothing to draw yet, and it is coming. */
   const pending = loading && !routeWeather;
   const [ref, { w: W, h: H }] = useSize<HTMLDivElement>();
@@ -204,15 +208,17 @@ export default function RouteTimeline(props: {
     const top = alY + 5 + roadRowH;
     const bottom = H - 1;
     const gap = 5;
-    const avail = bottom - top - gap * 2;
-    const windH = Math.round(avail * 0.44);
-    const precipH = Math.round(avail * 0.27);
-    const tempH = avail - windH - precipH;
+    const avail = bottom - top - gap * 3;
+    const windH = Math.round(avail * 0.38);
+    const precipH = Math.round(avail * 0.22);
+    const tempH = Math.round(avail * 0.18);
+    const elevH = avail - windH - precipH - tempH;
     const arrowH = 11;
     const lanes = {
       wind: { y: top, h: windH },
       precip: { y: top + windH + gap, h: precipH },
       temp: { y: top + windH + gap + precipH + gap, h: tempH },
+      elev: { y: top + windH + gap + precipH + gap + tempH + gap, h: elevH },
     };
 
     // Series in display units
@@ -288,6 +294,54 @@ export default function RouteTimeline(props: {
       ticks.push({ x: tx, label, midnight });
     }
 
+    // Elevation: the 500 m profile placed at the time each point is passed, broken at nights like the rest.
+    let elevLine = '';
+    let elevArea = '';
+    let elevSteep: { d: string; seg: GradeSegment }[] = [];
+    let eMin = 0;
+    let eMax = 0;
+    let yElev = (_v: number) => lanes.elev.y + elevH;
+    if (elevation && elevation.distM.length > 1) {
+      const fts = elevation.elevM.map(feet);
+      eMin = Math.floor(Math.min(...fts) / 100) * 100;
+      eMax = Math.max(eMin + 500, Math.ceil(Math.max(...fts) / 100) * 100);
+      const base = lanes.elev.y + elevH;
+      yElev = (v: number) => base - ((v - eMin) / (eMax - eMin)) * (elevH - 3);
+      const ex = elevation.distM.map((d) => x(timeAtDist(timeline, d)));
+      const et = elevation.distM.map((d) => timeAtDist(timeline, d));
+      const cut = new Set<number>();
+      for (let k = 1; k < et.length; k++) {
+        if (scale.nights.some((nt) => nt.arriveUtcMs >= et[k - 1] && nt.departUtcMs <= et[k] && et[k] > et[k - 1])) cut.add(k);
+      }
+      elevLine = linePath(ex, fts, yElev, cut);
+      elevArea = areaPath(ex, fts, yElev, base, cut);
+      elevSteep = elevation.segments.map((seg) => {
+        let d = '';
+        let pen = false;
+        for (let k = 0; k < ex.length; k++) {
+          const dm = elevation.distM[k];
+          if (dm < seg.startDistM || dm > seg.endDistM) {
+            pen = false;
+            continue;
+          }
+          if (cut.has(k)) pen = false;
+          d += `${pen ? 'L' : 'M'}${ex[k].toFixed(1)},${yElev(fts[k]).toFixed(1)}`;
+          pen = true;
+        }
+        return { d, seg };
+      });
+    }
+
+    /** Elevation (m) and the steep grade, if any, at a distance along the route. */
+    const elevAt = (d: number): { m: number; seg: GradeSegment | null } | null => {
+      if (!elevation || elevation.distM.length < 2) return null;
+      const { distM: ed, elevM: ev } = elevation;
+      const k = Math.min(ed.length - 2, Math.max(0, Math.floor(d / elevation.spacingM)));
+      const f = Math.min(1, Math.max(0, (d - ed[k]) / Math.max(1, ed[k + 1] - ed[k])));
+      const seg = elevation.segments.find((g) => d >= g.startDistM && d <= g.endDistM) ?? null;
+      return { m: ev[k] + (ev[k + 1] - ev[k]) * f, seg };
+    };
+
     const night = runs(n, (i) => sunAltitudeDeg(ts[i], samples[i].lat, samples[i].lng) < -0.83);
     const gaps = routeWeather ? runs(n, (i) => !sw[i]?.wx) : [{ a: 0, b: n - 1 }];
 
@@ -319,8 +373,9 @@ export default function RouteTimeline(props: {
       gust, wind, precip, prob, temp, hasTemp,
       windMax, precipMax, tMin, tMax, yWind, yPrecip, yProb, yTemp,
       ticks, night, gaps, arrows, alertSpans, roadLabels, roadY,
+      elevLine, elevArea, elevSteep, eMin, eMax, yElev, elevAt,
     };
-  }, [timeline, routeWeather, alerts, W, H, directions]);
+  }, [timeline, routeWeather, alerts, W, H, directions, elevation]);
 
   const jumpTo = (seg: HazardSegment) => {
     const s = timeline?.samples[seg.peakIndex];
@@ -332,7 +387,7 @@ export default function RouteTimeline(props: {
     const m = model;
     const { GL } = m;
     const plotH = m.bottom - m.top;
-    const laneList = [m.lanes.wind, m.lanes.precip, m.lanes.temp];
+    const laneList = [m.lanes.wind, m.lanes.precip, m.lanes.temp, m.lanes.elev];
     return (
       <>
         <defs>
@@ -417,6 +472,15 @@ export default function RouteTimeline(props: {
           return <rect key={i} x={x0} y={y} width={w} height={m.lanes.precip.y + m.lanes.precip.h - y} fill="var(--precip)" />;
         })}
         <path d={linePath(m.xs, m.prob, m.yProb, m.breaks)} fill="none" stroke="var(--precip)" strokeWidth="1" strokeDasharray="2 3" opacity="0.6" />
+
+        {/* elevation, steep grades in the caution colour */}
+        <path d={m.elevArea} fill="var(--elev)" opacity="0.16" />
+        <path d={m.elevLine} fill="none" stroke="var(--elev)" strokeWidth="1.25" strokeLinejoin="round" />
+        {m.elevSteep.map(({ d, seg }, i) => (
+          <path key={`st${i}`} d={d} fill="none" stroke="var(--hz-2)" strokeWidth="2.25" strokeLinecap="round">
+            <title>{`${Math.abs(seg.avgGradePct).toFixed(1)}% ${seg.kind}, ${fmtFeet(Math.abs(seg.elevChangeM))} over ${miles(seg.endDistM - seg.startDistM).toFixed(1)} mi`}</title>
+          </path>
+        ))}
 
         {/* temperature */}
         <path d={linePath(m.xs, m.temp, m.yTemp, m.breaks)} fill="none" stroke="var(--temp)" strokeWidth="1.5" strokeLinejoin="round" />
@@ -510,6 +574,12 @@ export default function RouteTimeline(props: {
               {m.compact ? `${m.tMin}–${m.tMax}°F` : `${m.tMin}° to ${m.tMax}°F`}
             </text>
           )}
+          <text x={0} y={m.lanes.elev.y + 9} className="rt-tl__lane">Elev</text>
+          {m.elevLine && m.lanes.elev.h > 18 && (
+            <text x={0} y={m.lanes.elev.y + 20} className="rt-tl__unit">
+              {m.compact ? `${(m.eMax / 1000).toFixed(1)}k ft` : `top ${m.eMax.toLocaleString('en-US')} ft`}
+            </text>
+          )}
           <text x={0} y={m.hzY + 8} className="rt-tl__lane">Hazard</text>
           {m.roadLabels.length > 0 && (
             <text x={0} y={m.roadY + 8.5} className="rt-tl__lane">
@@ -601,6 +671,7 @@ export default function RouteTimeline(props: {
       (e.activeAtEta === true || (e.activeAtEta === null && (e.kind === 'closure' || e.kind === 'chainControl' || e.severity === 'closed' || e.severity === 'major'))),
   );
   const hRoads = hi != null ? roadMarks.filter((e) => Math.abs(m.x(e.etaUtcMs) - hx) <= Math.max(4, (m.end(hi) - m.edge(hi)) / 2)).map((e) => e.title) : [];
+  const hElev = hi != null ? m.elevAt(timeline.samples[hi].distM) : null;
   const hAlerts = hi != null ? m.alertSpans.filter((s) => hx >= s.x0 && hx <= s.x1).map((s) => s.alert.event) : [];
 
   const tipBody = hi != null && (
@@ -636,6 +707,19 @@ export default function RouteTimeline(props: {
               <p className="rt-tl__tipnone">
                 {routeWeather ? 'No forecast for this time.' : pending ? loadingText(sourceLabel) : 'Forecast not loaded.'}
               </p>
+            )}
+            {hElev && (
+              <dl>
+                <dt style={{ color: 'var(--elev)' }}>Elev</dt>
+                <dd className="rt-num">
+                  {fmtFeet(hElev.m)}
+                  {hElev.seg && (
+                    <span style={{ color: 'var(--hz-2)' }}>
+                      , {Math.abs(hElev.seg.avgGradePct).toFixed(0)}% {hElev.seg.kind}
+                    </span>
+                  )}
+                </dd>
+              </dl>
             )}
             {hs && hs.hazard.level > 0 && (
               <p className="rt-tl__tiphz" style={{ color: `var(--hz-${hs.hazard.level})` }}>
@@ -756,6 +840,7 @@ export default function RouteTimeline(props: {
               {m.gust[hi] != null && <circle cx={hx} cy={m.yWind(m.gust[hi] as number)} r="3" fill="var(--gust)" stroke="var(--bg)" />}
               {m.wind[hi] != null && <circle cx={hx} cy={m.yWind(m.wind[hi] as number)} r="3" fill="var(--wind)" stroke="var(--bg)" />}
               {m.temp[hi] != null && <circle cx={hx} cy={m.yTemp(m.temp[hi] as number)} r="3" fill="var(--temp)" stroke="var(--bg)" />}
+              {hElev && m.elevLine && <circle cx={hx} cy={m.yElev(feet(hElev.m))} r="3" fill="var(--elev)" stroke="var(--bg)" />}
             </g>
           )}
 

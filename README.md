@@ -13,7 +13,7 @@ It covers California and Oregon. The forecasts work anywhere in the US, but road
 - **Play it.** Play, pause, scrub, and change speed. The vehicle moves along the route and the weather layer moves with the clock.
 - **Forecast map layer.** Precipitation, animated wind, and gust bands from NOAA's HRRR model (3 km, hourly), continuing with GFS past 48 hours. It loads for whatever the map is showing: zoom in for more detail, zoom out for more area.
 - **Composite view.** One still picture of the whole trip, where each place shows the forecast for the hour you pass it.
-- **Route timeline.** Wind, gusts, crosswind, precipitation, and temperature at each point for your arrival time, with hazard bands tuned for a high-profile vehicle.
+- **Route timeline.** Wind, gusts, crosswind, precipitation, and temperature at each point for your arrival time, with hazard bands tuned for a high-profile vehicle. Under them, the elevation profile with steep grades marked.
 - **Find best departure.** Pick what to avoid (wind, rain, ice and snow, fog, steep grades at night, traffic) and a window. It scores a departure every 30 minutes and ranks them.
 - **Departure slider.** Drag across 24 hours and watch the exposure change.
 - **Road conditions.** Caltrans and ODOT lane closures, chain controls, message signs, incidents, and weather stations, matched to the route. Scheduled work is checked against the time you pass.
@@ -107,7 +107,7 @@ The map layer always tries the HRRR service first, asking for the area in view a
 | [Open-Meteo](https://open-meteo.com/) | Alternative forecast source, place search fallback | No |
 | [Caltrans CWWP2](https://cwwp2.dot.ca.gov/) | California road conditions and cameras | No |
 | [ODOT TripCheck API](https://apiportal.odot.state.or.us/) | Oregon road conditions and cameras | Yes |
-| [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Elevation for the grades search | No |
+| [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Elevation profile and the grades search | No |
 
 Credits required by the sources are shown in the app. Open-Meteo's free tier is for non-commercial use. Camera images are linked from the agencies' servers and credited to them.
 

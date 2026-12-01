@@ -6,6 +6,11 @@ export const M_TO_MI = 0.000621371;
 export const mph = (kph: number | null | undefined): number | null =>
   kph == null || Number.isNaN(kph) ? null : kph * KPH_TO_MPH;
 export const miles = (m: number): number => m * M_TO_MI;
+export const M_TO_FT = 3.28084;
+export const feet = (m: number): number => m * M_TO_FT;
+/** "3,120 ft" */
+export const fmtFeet = (m: number | null | undefined): string =>
+  m == null || Number.isNaN(m) ? '--' : `${Math.round(feet(m)).toLocaleString('en-US')} ft`;
 export const degF = (c: number | null | undefined): number | null =>
   c == null || Number.isNaN(c) ? null : (c * 9) / 5 + 32;
 export const inches = (mm: number | null | undefined): number | null =>
