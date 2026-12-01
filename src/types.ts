@@ -24,6 +24,24 @@ export interface Waypoint {
   place: Place;
   /** Dwell time at this waypoint. 0 = drive-through via point. */
   stopMinutes: number;
+  /**
+   * Spend the night here: stay until the next day's start (see DrivingDays.startMinutes) instead of
+   * for `stopMinutes`.
+   */
+  overnight?: boolean;
+}
+
+/**
+ * How a trip is split into driving days. Absent = drive straight through.
+ * Later days start at `startMinutes` local time where the vehicle spent the night.
+ */
+export interface DrivingDays {
+  /** Drive only while it is light (sun above -6 degrees): park at civil dusk, go on at civil dawn. */
+  daylightOnly: boolean;
+  /** Most driving hours in one day. Reaching it ends the day wherever the vehicle is. null = no limit. */
+  maxDriveHours: number | null;
+  /** Local time each later day starts, minutes after midnight. null = at first light (civil dawn). */
+  startMinutes: number | null;
 }
 
 export interface TripPlan {
@@ -36,6 +54,8 @@ export interface TripPlan {
    * driveDuration = providerDuration / speedFactor. 1 = provider ETA, 0.85 = RV that is 15% slower.
    */
   speedFactor: number;
+  /** Daylight-only driving, a daily driving limit, and the start time of later days. */
+  days?: DrivingDays;
 }
 
 /* ------------------------------------------------------------------ routing */
@@ -126,6 +146,7 @@ export interface RouteSample {
 }
 
 export interface StopEvent {
+  /** The waypoint's id, or `night-N` for an overnight stop the schedule made on the road. */
   waypointId: string;
   label: string;
   lat: number;
@@ -133,6 +154,11 @@ export interface StopEvent {
   distM: number;
   arriveUtcMs: number;
   departUtcMs: number;
+  /**
+   * Set when this stop runs overnight. `night` counts from 1. `reason`: 'dark' = parked for darkness,
+   * 'hours' = the day's driving limit was reached, 'planned' = a waypoint marked for the night.
+   */
+  overnight?: { night: number; reason: 'dark' | 'hours' | 'planned' };
 }
 
 export interface TripTimeline {

@@ -20,11 +20,14 @@ export function useClock(timeline: TripTimeline | null, live = false) {
   const [rate, setRate] = usePref<number>('rate', 1800, (v): v is number => typeof v === 'number' && RATES.includes(v));
 
   const boundsRef = useRef<{ start: number; end: number } | null>(null);
+  /** Overnight stops as [arrive, depart]; playback skips them. Scrubbing still reaches them. */
+  const nightsRef = useRef<[number, number][]>([]);
   const rateRef = useRef(rate);
   rateRef.current = rate;
 
   // Re-anchor on timeline change, keeping elapsed time.
   useEffect(() => {
+    nightsRef.current = timeline ? timeline.stops.filter((s) => s.overnight).map((s) => [s.arriveUtcMs, s.departUtcMs]) : [];
     if (!timeline) {
       boundsRef.current = null;
       return;
@@ -55,7 +58,10 @@ export function useClock(timeline: TripTimeline | null, live = false) {
       const dt = Math.min(100, now - last); // clamp so a background tab doesn't jump the trip
       last = now;
       if (b) {
-        simTimeRef.current = Math.min(b.end, simTimeRef.current + dt * rateRef.current);
+        let t = Math.min(b.end, simTimeRef.current + dt * rateRef.current);
+        // Nights go by in a blink: playing into one jumps to the next morning.
+        for (const [a, d] of nightsRef.current) if (t > a && t < d) t = d;
+        simTimeRef.current = t;
         if (now - lastSnap > 80) {
           lastSnap = now;
           setSimTimeMs(simTimeRef.current);

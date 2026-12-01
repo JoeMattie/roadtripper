@@ -18,7 +18,7 @@ import {
   mph,
   wmoLabel,
 } from '../lib/format';
-import { fmtWindow, loadingText, sunAltitudeDeg, tzAtSample, zoneAbbr } from './ui';
+import { fmtWindow, loadingText, stopPhrase, sunAltitudeDeg, tzAtSample, zoneAbbr } from './ui';
 import Busy from './Busy';
 import './panels.css';
 import './dock.css';
@@ -387,13 +387,13 @@ export default function RouteTimeline(props: {
           const w = Math.max(2, m.x(s.departUtcMs) - x0);
           return (
             <g key={s.waypointId}>
-              <title>{`Stopped at ${s.label}, ${fmtWindow(s.arriveUtcMs, s.departUtcMs, m.tzs[nearestIndex(m.ts, s.arriveUtcMs)])}`}</title>
+              <title>{`${stopPhrase(s)}, ${fmtWindow(s.arriveUtcMs, s.departUtcMs, m.tzs[nearestIndex(m.ts, s.arriveUtcMs)])}`}</title>
               <rect x={x0} y={m.top} width={w} height={plotH} fill="url(#rt-tl-stop)" opacity="0.85" />
               <line x1={x0} x2={x0} y1={m.top} y2={m.bottom} stroke="var(--text-dim)" strokeWidth="1" shapeRendering="crispEdges" />
               <line x1={x0 + w} x2={x0 + w} y1={m.top} y2={m.bottom} stroke="var(--text-dim)" strokeWidth="1" shapeRendering="crispEdges" />
-              {w > 34 && (
+              {w > (s.overnight ? 54 : 34) && (
                 <text x={x0 + w / 2} y={m.top + 10} textAnchor="middle" className="rt-tl__note">
-                  STOP
+                  {s.overnight ? `NIGHT ${s.overnight.night}` : 'STOP'}
                 </text>
               )}
             </g>

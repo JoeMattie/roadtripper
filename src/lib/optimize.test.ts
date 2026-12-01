@@ -457,3 +457,22 @@ describe('scoreDepartures: performance', () => {
     console.log(`scoreDepartures: 150 candidates x ${n} samples x 6 kinds in ${ms.toFixed(1)} ms`);
   });
 });
+
+describe('driving days', () => {
+  it('builds each candidate its own timeline: departures in the dark all wait for first light', () => {
+    const days = { daylightOnly: true, maxDriveHours: null, startMinutes: 480 };
+    const r = route();
+    const res = scoreDepartures(
+      input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H, { days }), window: [T0 + 1 * H, T0 + 4 * H], step: 60 }),
+    );
+    // 1 AM to 4 AM PST: all dark, so all leave at dawn and arrive together.
+    const arrivals = new Set(res.candidates.map((c) => c.arriveUtcMs));
+    expect(res.candidates).toHaveLength(4);
+    expect(arrivals.size).toBe(1);
+    const dawn = buildTimeline(plan(T0 + 1 * H, { days }), r).stops[0].departUtcMs;
+    expect([...arrivals][0]).toBeCloseTo(dawn + r.durationS * 1000, -3);
+    // A 4-hour drive at 1 AM without the daylight rule arrives at 5 AM.
+    const plain = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H), window: [T0 + 1 * H, T0 + 1 * H] }));
+    expect(plain.candidates[0].arriveUtcMs).toBe(T0 + 5 * H);
+  });
+});

@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { LayerState, Place, RoadCamera, RoadEvent, TripPlan } from './types';
+import type { DrivingDays, LayerState, Place, RoadCamera, RoadEvent, TripPlan } from './types';
 import { defaultPlan } from './lib/presets';
 import { vehicleAt } from './lib/timeline';
 import { vehicleWeather } from './lib/weather/evaluate';
@@ -30,6 +30,15 @@ const isPlace = (v: unknown): v is Place => {
   const p = v as Place | null;
   return !!p && typeof p.label === 'string' && Number.isFinite(p.lat) && Number.isFinite(p.lng);
 };
+const isDays = (v: unknown): v is DrivingDays => {
+  const d = v as DrivingDays | null;
+  return (
+    !!d &&
+    typeof d.daylightOnly === 'boolean' &&
+    (d.maxDriveHours === null || (Number.isFinite(d.maxDriveHours) && d.maxDriveHours > 0)) &&
+    (d.startMinutes === null || (Number.isFinite(d.startMinutes) && d.startMinutes >= 0 && d.startMinutes < 24 * 60))
+  );
+};
 const isPlan = (v: unknown): v is TripPlan => {
   const p = v as TripPlan | null;
   return (
@@ -37,7 +46,15 @@ const isPlan = (v: unknown): v is TripPlan => {
     isPlace(p.origin) &&
     isPlace(p.destination) &&
     Array.isArray(p.waypoints) &&
-    p.waypoints.every((w) => !!w && typeof w.id === 'string' && isPlace(w.place) && Number.isFinite(w.stopMinutes)) &&
+    p.waypoints.every(
+      (w) =>
+        !!w &&
+        typeof w.id === 'string' &&
+        isPlace(w.place) &&
+        Number.isFinite(w.stopMinutes) &&
+        (w.overnight === undefined || typeof w.overnight === 'boolean'),
+    ) &&
+    (p.days === undefined || isDays(p.days)) &&
     Number.isFinite(p.departureUtcMs) &&
     Number.isFinite(p.speedFactor) &&
     p.speedFactor > 0.3 &&
@@ -275,6 +292,9 @@ export default function App() {
     />
   );
 
+  const overnights = timeline ? timeline.stops.filter((s) => s.overnight) : [];
+  const nights = overnights.length;
+  const nightS = overnights.reduce((sum, s) => sum + (s.departUtcMs - s.arriveUtcMs) / 1000, 0);
   const summary = timeline && (
     <dl className="tripsum">
       <div>
@@ -292,9 +312,15 @@ export default function App() {
       <div>
         <dt>Drive / stops</dt>
         <dd>
-          {fmtDuration(timeline.driveDurationS)} / {fmtDuration(timeline.stopDurationS)}
+          {fmtDuration(timeline.driveDurationS)} / {fmtDuration(timeline.stopDurationS - nightS)}
         </dd>
       </div>
+      {nights > 0 && (
+        <div>
+          <dt>Nights</dt>
+          <dd>{nights}</dd>
+        </div>
+      )}
     </dl>
   );
 

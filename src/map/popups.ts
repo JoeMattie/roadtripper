@@ -204,6 +204,10 @@ export const shortLabel = (label: string): string => {
 
 /** Map label for a stop: name plus dwell time when it is a real stop rather than a via point. */
 export function stopLabel(stop: StopEvent): string {
+  if (stop.overnight) {
+    const n = `Night ${stop.overnight.night}`;
+    return stop.label === n ? n : `${n} · ${shortLabel(stop.label)}`;
+  }
   const dwell = Math.max(0, (stop.departUtcMs - stop.arriveUtcMs) / 1000);
   return dwell >= 60 ? `${shortLabel(stop.label)} · ${fmtDuration(dwell)}` : shortLabel(stop.label);
 }

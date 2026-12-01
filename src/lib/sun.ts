@@ -34,3 +34,29 @@ export const DARK_SUN_ALTITUDE_DEG = -6;
 export function isDark(utcMs: number, lat: number, lng: number): boolean {
   return sunAltitudeDeg(utcMs, lat, lng) < DARK_SUN_ALTITUDE_DEG;
 }
+
+/**
+ * The first moment at or after `utcMs` when it is light (not `isDark`) at a fixed point: `utcMs` itself
+ * if it is light already, otherwise the next civil dawn. Searches up to `withinMs` ahead (default two
+ * days) and returns null if it stays dark that long (polar night).
+ */
+export function lightAtOrAfter(utcMs: number, lat: number, lng: number, withinMs = 2 * 86_400_000): number | null {
+  if (!isDark(utcMs, lat, lng)) return utcMs;
+  const STEP = 10 * 60_000;
+  let prev = utcMs;
+  for (let t = utcMs + STEP; t <= utcMs + withinMs; t += STEP) {
+    if (!isDark(t, lat, lng)) {
+      // Dark at prev, light at t: narrow down to about a second, landing on the light side.
+      let lo = prev;
+      let hi = t;
+      while (hi - lo > 1000) {
+        const mid = (lo + hi) / 2;
+        if (isDark(mid, lat, lng)) lo = mid;
+        else hi = mid;
+      }
+      return Math.ceil(hi / 1000) * 1000;
+    }
+    prev = t;
+  }
+  return null;
+}

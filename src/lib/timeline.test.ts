@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { LngLat, Place, RouteLeg, RouteResult, TripPlan } from '../types';
-import { fmtLocal, wallTimeToUtcMs } from './format';
+import { fmtLocal, utcMsToWallTime, wallTimeToUtcMs } from './format';
+import { isDark } from './sun';
 import { defaultPlan, nextFridayAt } from './presets';
-import { bearingDeg, buildTimeline, haversineM, nearestSampleIndex, timeAtDist, vehicleAt } from './timeline';
+import { bearingDeg, buildTimeline, hasDrivingDays, haversineM, nearestSampleIndex, timeAtDist, vehicleAt } from './timeline';
 
 const HOUR_MS = 3_600_000;
 
@@ -309,6 +310,141 @@ describe('nearestSampleIndex', () => {
     expect(nearestSampleIndex(tl, 60, -122)).toBe(tl.samples.length - 1);
     const s = tl.samples[7];
     expect(nearestSampleIndex(tl, s.lat + 0.01, s.lng - 0.3)).toBe(7);
+  });
+});
+
+describe('driving days', () => {
+  const wall = (ms: number) => utcMsToWallTime(ms, 'America/Los_Angeles');
+  /** No stretch of the path is driven in the dark (checked at both ends of every moving segment). */
+  const drivesOnlyInLight = (tl: ReturnType<typeof buildTimeline>) => {
+    const { coords, distM, tMs } = tl.path;
+    for (let i = 1; i < coords.length; i++) {
+      if (distM[i] === distM[i - 1]) continue;
+      // A second of slack either side: the dusk split lands on the dark side by under a second.
+      expect(isDark(tMs[i - 1] + 1000, coords[i - 1][1], coords[i - 1][0])).toBe(false);
+      expect(isDark(tMs[i] - 1000, coords[i][1], coords[i][0])).toBe(false);
+    }
+  };
+
+  it('leaves a plain plan alone', () => {
+    const a = buildTimeline(plan({}, 30), route2);
+    const b = buildTimeline(plan({ days: { daylightOnly: false, maxDriveHours: null, startMinutes: 480 } }, 30), route2);
+    expect(hasDrivingDays(plan())).toBe(false);
+    expect(b.path).toEqual(a.path);
+    expect(b.stops).toEqual(a.stops);
+  });
+
+  it('daylight only: a departure in the dark waits at the start for first light', () => {
+    const tl = buildTimeline(plan({ waypoints: [], days: { daylightOnly: true, maxDriveHours: null, startMinutes: 480 } }), route1);
+    expect(tl.stops).toHaveLength(1);
+    const wait = tl.stops[0];
+    expect(wait.distM).toBe(0);
+    expect(wait.label).toBe('A');
+    expect(wait.overnight).toEqual({ night: 1, reason: 'dark' });
+    expect(wait.arriveUtcMs).toBe(DEPART);
+    // Civil dawn at 40 N in mid-November is a little before 6:30 AM PST. First light, not the 8 AM day start.
+    expect(wall(wait.departUtcMs)).toMatch(/^2026-11-14T06:[0-3]\d$/);
+    expect(isDark(wait.departUtcMs, 40, -122)).toBe(false);
+    expect(isDark(wait.departUtcMs - 60_000, 40, -122)).toBe(true);
+    expect(tl.driveDurationS).toBeCloseTo(route1.durationS, 6);
+    expect(tl.arriveUtcMs).toBeCloseTo(wait.departUtcMs + route1.durationS * 1000, 3);
+    drivesOnlyInLight(tl);
+  });
+
+  it('daylight only: parks at dusk on the road and goes on the next morning', () => {
+    const depart = wallTimeToUtcMs('2026-11-14T14:00');
+    const base = buildTimeline(plan({ waypoints: [], departureUtcMs: depart }), route1);
+    const tl = buildTimeline(
+      plan({ waypoints: [], departureUtcMs: depart, days: { daylightOnly: true, maxDriveHours: null, startMinutes: 480 } }),
+      route1,
+    );
+    expect(tl.stops).toHaveLength(1);
+    const night = tl.stops[0];
+    expect(night.overnight).toEqual({ night: 1, reason: 'dark' });
+    expect(night.label).toBe('Night 1');
+    expect(night.waypointId).toBe('night-1');
+    expect(night.distM).toBeGreaterThan(0);
+    expect(night.distM).toBeLessThan(500_000);
+    expect(wall(night.arriveUtcMs)).toMatch(/^2026-11-14T17:/); // civil dusk, about 5:15 PM
+    expect(wall(night.departUtcMs)).toBe('2026-11-15T08:00'); // later days start at 8 AM
+    expect(tl.driveDurationS).toBeCloseTo(base.driveDurationS, 6);
+    expect(tl.stopDurationS * 1000).toBeCloseTo(night.departUtcMs - night.arriveUtcMs, 3);
+    drivesOnlyInLight(tl);
+
+    // Mid-segment split: a vertex was added where it got dark, so distances stay monotonic and samples do not move.
+    expect(tl.samples.map((s) => [s.lat, s.lng, s.distM])).toEqual(base.samples.map((s) => [s.lat, s.lng, s.distM]));
+    for (let i = 1; i < tl.path.tMs.length; i++) {
+      expect(tl.path.tMs[i]).toBeGreaterThanOrEqual(tl.path.tMs[i - 1]);
+      expect(tl.path.distM[i]).toBeGreaterThanOrEqual(tl.path.distM[i - 1]);
+    }
+    // Samples past the night are reached the next day.
+    const after = tl.samples.filter((s) => s.distM > night.distM);
+    expect(after.length).toBeGreaterThan(0);
+    for (const s of after) expect(s.etaUtcMs).toBeGreaterThan(night.departUtcMs);
+
+    const v = vehicleAt(tl, night.arriveUtcMs + 5 * HOUR_MS);
+    expect(v.phase).toBe('stopped');
+    expect(v.stoppedAt?.overnight?.reason).toBe('dark');
+  });
+
+  it('a daily driving limit ends the day after that many hours behind the wheel', () => {
+    const depart = wallTimeToUtcMs('2026-11-14T08:00');
+    const tl = buildTimeline(
+      plan({ departureUtcMs: depart, days: { daylightOnly: false, maxDriveHours: 3, startMinutes: 7 * 60 + 30 } }, 60),
+      route2,
+    );
+    // Leg 1 alone is about 3.5 hours, so the limit hits on leg 1, before the stop at B.
+    const night = tl.stops.find((s) => s.overnight);
+    expect(night?.overnight).toEqual({ night: 1, reason: 'hours' });
+    expect(night!.arriveUtcMs - depart).toBeCloseTo(3 * HOUR_MS, -3);
+    expect(night!.distM).toBeLessThan(300_000);
+    expect(wall(night!.departUtcMs)).toBe('2026-11-15T07:30');
+    // The one-hour stop at B still happens, on day 2.
+    const b = tl.stops.find((s) => s.waypointId === 'wp1');
+    expect(b && b.departUtcMs - b.arriveUtcMs).toBe(HOUR_MS);
+    expect(b!.arriveUtcMs).toBeGreaterThan(night!.departUtcMs);
+    expect(tl.driveDurationS).toBeCloseTo(route2.durationS, 6);
+  });
+
+  it('several days: one night per limit, numbered in order', () => {
+    const depart = wallTimeToUtcMs('2026-11-14T08:00');
+    const tl = buildTimeline(plan({ waypoints: [], departureUtcMs: depart, days: { daylightOnly: false, maxDriveHours: 2, startMinutes: 480 } }), route1);
+    const nights = tl.stops.filter((s) => s.overnight);
+    expect(nights.map((s) => s.overnight!.night)).toEqual([1, 2]);
+    expect(nights.map((s) => wall(s.departUtcMs))).toEqual(['2026-11-15T08:00', '2026-11-16T08:00']);
+  });
+
+  it('a waypoint marked overnight stays until the next day starts', () => {
+    const depart = wallTimeToUtcMs('2026-11-14T12:00');
+    const p = plan({ departureUtcMs: depart, days: { daylightOnly: false, maxDriveHours: null, startMinutes: 9 * 60 } }, 30);
+    p.waypoints = [{ ...p.waypoints[0], overnight: true }];
+    expect(hasDrivingDays(p)).toBe(true);
+    const tl = buildTimeline(p, route2);
+    expect(tl.stops).toHaveLength(1);
+    const s = tl.stops[0];
+    expect(s.waypointId).toBe('wp1');
+    expect(s.label).toBe('B');
+    expect(s.overnight).toEqual({ night: 1, reason: 'planned' });
+    expect(wall(s.departUtcMs)).toBe('2026-11-15T09:00');
+  });
+
+  it('an overnight waypoint without driving-day settings starts the next day at 8 AM', () => {
+    const p = plan({ departureUtcMs: wallTimeToUtcMs('2026-11-14T12:00') });
+    p.waypoints = [{ ...p.waypoints[0], overnight: true }];
+    const tl = buildTimeline(p, route2);
+    expect(wall(tl.stops[0].departUtcMs)).toBe('2026-11-15T08:00');
+  });
+
+  it('daylight only: a stop that runs into the dark becomes the night there', () => {
+    // Arrive at B (3.5 h) around 4 PM and stop 90 minutes: dusk (about 5:15) falls during the stop.
+    const depart = wallTimeToUtcMs('2026-11-14T12:30');
+    const tl = buildTimeline(plan({ departureUtcMs: depart, days: { daylightOnly: true, maxDriveHours: null, startMinutes: null } }, 90), route2);
+    expect(tl.stops).toHaveLength(1);
+    const s = tl.stops[0];
+    expect(s.waypointId).toBe('wp1');
+    expect(s.overnight).toEqual({ night: 1, reason: 'dark' });
+    expect(wall(s.departUtcMs)).toMatch(/^2026-11-15T06:/); // first light
+    drivesOnlyInLight(tl);
   });
 });
 

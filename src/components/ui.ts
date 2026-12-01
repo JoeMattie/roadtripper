@@ -1,6 +1,6 @@
 /** Small shared helpers for the panel components. Display-only; no state. */
 import { DEFAULT_TZ, fmtClock, fmtDay, fmtLocal } from '../lib/format';
-import type { HazardLevel, RouteWeather, TripTimeline } from '../types';
+import type { HazardLevel, RouteWeather, StopEvent, TripTimeline } from '../types';
 
 /** "PDT" / "PST" / "GMT-7" for an instant in a zone. */
 export function zoneAbbr(utcMs: number, tz: string | null | undefined): string {
@@ -122,3 +122,13 @@ export function sunAltitudeDeg(utcMs: number, lat: number, lng: number): number 
 
 /** "Loading NWS forecast…" when the source is known, else "Loading forecast…". */
 export const loadingText = (sourceLabel?: string): string => (sourceLabel ? `Loading ${sourceLabel}…` : 'Loading forecast…');
+
+/** What the vehicle is doing at a stop: "Stopped at Redding", "Night 2, parked for the dark". */
+export function stopPhrase(stop: StopEvent): string {
+  const o = stop.overnight;
+  if (!o) return `Stopped at ${stop.label}`;
+  const where = stop.label === `Night ${o.night}` ? '' : ` at ${stop.label}`;
+  if (o.reason === 'planned') return `Night ${o.night}${where}`;
+  if (o.reason === 'hours') return `Night ${o.night}${where}, day's driving done`;
+  return stop.distM === 0 ? `Waiting for daylight${where}` : `Night ${o.night}${where}, parked for the dark`;
+}

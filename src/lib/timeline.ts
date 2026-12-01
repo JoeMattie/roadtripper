@@ -8,6 +8,7 @@
  */
 import type {
   LngLat,
+  Place,
   RouteResult,
   RouteSample,
   StopEvent,
@@ -15,6 +16,8 @@ import type {
   TripTimeline,
   VehicleState,
 } from '../types';
+import { DEFAULT_TZ, utcMsToWallTime, wallTimeToUtcMs } from './format';
+import { DARK_SUN_ALTITUDE_DEG, lightAtOrAfter, sunAltitudeDeg } from './sun';
 
 const EARTH_RADIUS_M = 6371008.8;
 const DEG = Math.PI / 180;
@@ -99,6 +102,69 @@ export function timeAtDist(timeline: TripTimeline, distM: number): number {
   return tMs[i - 1] + (tMs[i] - tMs[i - 1]) * f;
 }
 
+const HOUR_MS = 3_600_000;
+/** Shortest night after a driving-limit stop or a planned overnight: the next day starts at least this long after. */
+const MIN_NIGHT_MS = 6 * HOUR_MS;
+/**
+ * Fastest the sun's altitude can change, degrees per minute, as seen from a moving vehicle: 0.25 for
+ * the earth's rotation plus a margin for the vehicle's own travel. Lets the daylight check skip vertices.
+ */
+const SUN_RATE_DEG_PER_MIN = 0.3;
+/** Upper bound on overnight stops, so a schedule that can never be met cannot loop forever. */
+const MAX_NIGHTS = 60;
+
+/** The driving-day rules for a plan, or null when it drives straight through. */
+interface DayRules {
+  daylightOnly: boolean;
+  maxDriveMs: number;
+  startMinutes: number | null;
+}
+
+/** Start time for later days when the plan has overnight stops but no driving-day settings. */
+export const DEFAULT_DAY_START_MINUTES = 8 * 60;
+
+function dayRules(plan: TripPlan): DayRules | null {
+  const d = plan.days;
+  const maxH = d?.maxDriveHours;
+  const maxDriveMs = maxH != null && Number.isFinite(maxH) && maxH > 0 ? maxH * HOUR_MS : Infinity;
+  const daylightOnly = !!d?.daylightOnly;
+  const planned = plan.waypoints.some((w) => w.overnight);
+  if (!daylightOnly && maxDriveMs === Infinity && !planned) return null;
+  const sm = d ? d.startMinutes : DEFAULT_DAY_START_MINUTES;
+  const startMinutes = sm != null && Number.isFinite(sm) ? Math.min(24 * 60 - 1, Math.max(0, Math.round(sm))) : null;
+  return { daylightOnly, maxDriveMs, startMinutes };
+}
+
+/** True when the plan has driving days (daylight only, a daily limit, or a planned overnight). */
+export function hasDrivingDays(plan: TripPlan): boolean {
+  return dayRules(plan) !== null;
+}
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+
+/**
+ * When the next driving day starts, no earlier than `earliestMs`: the day's start time in `tz` (or
+ * first light), moved on to first light if it is still dark then and the plan drives in daylight only.
+ * Null if none of the next few days works (a start time after dusk, or polar night).
+ */
+function nextDayStart(rules: DayRules, earliestMs: number, lat: number, lng: number, tz: string): number | null {
+  const [y, m, d] = utcMsToWallTime(earliestMs, tz).slice(0, 10).split('-').map(Number);
+  for (let k = 0; k < 4; k++) {
+    const day = new Date(Date.UTC(y, m - 1, d + k));
+    const date = `${day.getUTCFullYear()}-${pad2(day.getUTCMonth() + 1)}-${pad2(day.getUTCDate())}`;
+    let start: number | null;
+    if (rules.startMinutes == null) {
+      start = lightAtOrAfter(wallTimeToUtcMs(`${date}T00:00`, tz), lat, lng, 86_400_000);
+    } else {
+      const hm = `${pad2(Math.floor(rules.startMinutes / 60))}:${pad2(rules.startMinutes % 60)}`;
+      start = wallTimeToUtcMs(`${date}T${hm}`, tz);
+      if (rules.daylightOnly) start = lightAtOrAfter(start, lat, lng, 86_400_000);
+    }
+    if (start != null && start >= earliestMs) return start;
+  }
+  return null;
+}
+
 export function buildTimeline(
   plan: TripPlan,
   route: RouteResult,
@@ -106,6 +172,7 @@ export function buildTimeline(
 ): TripTimeline {
   const spacingM = Math.max(500, opts.sampleSpacingM ?? 25_000);
   const speedFactor = Number.isFinite(plan.speedFactor) && plan.speedFactor > 0 ? plan.speedFactor : 1;
+  const rules = dayRules(plan);
 
   const coords: LngLat[] = [];
   const distM: number[] = [];
@@ -119,44 +186,187 @@ export function buildTimeline(
   let driveMs = 0;
   let stopMs = 0;
 
+  // Driving-day state.
+  let nights = 0;
+  let dayDriveMs = 0;
+  /** Before this time it is certainly light where the vehicle is, so the sun need not be checked. */
+  let lightUntilMs = -Infinity;
+  /** Set when the schedule cannot be met (no usable next day): the rest of the trip drives straight on. */
+  let scheduleBroken = false;
+
+  const points: Place[] = [plan.origin, ...plan.waypoints.map((w) => w.place), plan.destination];
+  const tzOf = (p: Place | undefined) => p?.timezone || DEFAULT_TZ;
+
+  const darkAt = (t: number, at: LngLat): boolean => {
+    if (t < lightUntilMs) return false;
+    const alt = sunAltitudeDeg(t, at[1], at[0]);
+    if (alt >= DARK_SUN_ALTITUDE_DEG) {
+      lightUntilMs = t + ((alt - DARK_SUN_ALTITUDE_DEG) / SUN_RATE_DEG_PER_MIN) * 60_000;
+      return false;
+    }
+    return true;
+  };
+
+  /**
+   * Park overnight at the last vertex until `resumeMs`. A stop already ending at this moment and place
+   * (a waypoint dwell that ran into the dark) is stretched instead of adding a second stop.
+   */
+  const stayNight = (reason: 'dark' | 'hours' | 'planned', label: string, id: string | null, resumeMs: number) => {
+    const at = coords[coords.length - 1];
+    const here = distM[distM.length - 1];
+    nights += 1;
+    const overnight = { night: nights, reason };
+    const last = stops[stops.length - 1];
+    if (last && last.departUtcMs === clockMs && last.distM === here) {
+      last.departUtcMs = resumeMs;
+      last.overnight = overnight;
+      tMs[tMs.length - 1] = resumeMs;
+    } else {
+      stops.push({
+        waypointId: id ?? `night-${nights}`,
+        label,
+        lat: at[1],
+        lng: at[0],
+        distM: here,
+        arriveUtcMs: clockMs,
+        departUtcMs: resumeMs,
+        overnight,
+      });
+      coords.push(at);
+      distM.push(here);
+      tMs.push(resumeMs);
+    }
+    stopMs += resumeMs - clockMs;
+    clockMs = resumeMs;
+    dayDriveMs = 0;
+    lightUntilMs = -Infinity;
+  };
+
+  /**
+   * Before driving on from the last vertex: stop for the night if the day is over. `place` names the
+   * spot when it is a plan point; `tz` is the zone for the next day's start time.
+   */
+  const endDayIfDue = (place: Place | null, tz: string) => {
+    if (!rules || scheduleBroken || nights >= MAX_NIGHTS) return;
+    const at = coords[coords.length - 1];
+    const label = place?.label ?? `Night ${nights + 1}`;
+    let reason: 'dark' | 'hours' | null = null;
+    let resume: number | null = null;
+    if (dayDriveMs >= rules.maxDriveMs - 1000) {
+      reason = 'hours';
+      resume = nextDayStart(rules, clockMs + MIN_NIGHT_MS, at[1], at[0], tz);
+    } else if (rules.daylightOnly && darkAt(clockMs, at)) {
+      reason = 'dark';
+      // Still at the start (a departure in the dark): leave at first light. Otherwise at the next day's start.
+      resume = distM[distM.length - 1] === 0 ? lightAtOrAfter(clockMs, at[1], at[0]) : nextDayStart(rules, clockMs, at[1], at[0], tz);
+    }
+    if (!reason) return;
+    if (resume == null || resume <= clockMs) {
+      scheduleBroken = true;
+      return;
+    }
+    stayNight(reason, label, null, resume);
+  };
+
   const legs = route.legs.filter((l) => l.coords.length > 0);
   legs.forEach((leg, li) => {
     const n = leg.coords.length;
-    const legStartMs = clockMs;
+    const fromTz = tzOf(points[li]);
+    const toTz = tzOf(points[li + 1]);
     // The first vertex of every later leg is the waypoint we are already standing on.
-    for (let k = li === 0 ? 0 : 1; k < n; k++) {
-      coords.push(leg.coords[k]);
-      distM.push(distOffsetM + leg.cumDistM[k]);
-      tMs.push(legStartMs + (leg.cumTimeS[k] * 1000) / speedFactor);
+    if (li === 0) {
+      coords.push(leg.coords[0]);
+      distM.push(distOffsetM);
+      tMs.push(clockMs);
     }
-    if (li === 0 && n === 1 && coords.length === 0) coords.push(leg.coords[0]);
+    /** Leg start plus any nights spent so far on this leg: vertex k is reached at legBaseMs + cumTimeS[k] / pace. */
+    let legBaseMs = clockMs;
+    const timeAt = (k: number, f: number) =>
+      legBaseMs + ((leg.cumTimeS[k - 1] + (leg.cumTimeS[k] - leg.cumTimeS[k - 1]) * f) * 1000) / speedFactor;
+    for (let k = 1; k < n; k++) {
+      const a = leg.coords[k - 1];
+      const b = leg.coords[k];
+      const d0 = distOffsetM + leg.cumDistM[k - 1];
+      const d1 = distOffsetM + leg.cumDistM[k];
+      const segMs = ((leg.cumTimeS[k] - leg.cumTimeS[k - 1]) * 1000) / speedFactor;
+      const at = (f: number): LngLat => (f <= 0 ? a : f >= 1 ? b : [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]);
+      const tz = k / n < 0.5 ? fromTz : toTz;
+      /** Fraction of this segment already driven. */
+      let f0 = 0;
+      for (;;) {
+        const onPlace = f0 === 0 && k === 1 ? points[li] : null;
+        const before = clockMs;
+        endDayIfDue(onPlace, tz);
+        legBaseMs += clockMs - before;
+        const leftMs = segMs * (1 - f0);
+        let f1 = 1;
+        if (rules && !scheduleBroken && nights < MAX_NIGHTS && leftMs > 0) {
+          if (dayDriveMs + leftMs > rules.maxDriveMs) f1 = f0 + (rules.maxDriveMs - dayDriveMs) / segMs;
+          if (rules.daylightOnly && darkAt(clockMs + (f1 - f0) * segMs, at(f1))) {
+            // Light at f0 (checked above), dark at f1: find where it gets dark, landing on the dark side.
+            let lo = f0;
+            let hi = f1;
+            for (let it = 0; it < 24 && (hi - lo) * segMs > 1000; it++) {
+              const mid = (lo + hi) / 2;
+              const p = at(mid);
+              if (sunAltitudeDeg(clockMs + (mid - f0) * segMs, p[1], p[0]) < DARK_SUN_ALTITUDE_DEG) hi = mid;
+              else lo = mid;
+            }
+            f1 = hi;
+          }
+        }
+        const done = f1 >= 1 - 1e-9;
+        const t1 = timeAt(k, done ? 1 : f1);
+        dayDriveMs += t1 - clockMs;
+        clockMs = t1;
+        if (done) {
+          coords.push(b);
+          distM.push(d1);
+          tMs.push(clockMs);
+          break;
+        }
+        // The day ends partway along this segment: add a vertex there and go round to stop.
+        coords.push(at(f1));
+        distM.push(d0 + (d1 - d0) * f1);
+        tMs.push(clockMs);
+        f0 = f1;
+      }
+    }
 
-    const legDriveMs = (leg.cumTimeS[n - 1] * 1000) / speedFactor;
+    driveMs += (leg.cumTimeS[n - 1] * 1000) / speedFactor;
     distOffsetM += leg.cumDistM[n - 1];
-    clockMs = legStartMs + legDriveMs;
-    driveMs += legDriveMs;
     legEndDistM.push(distOffsetM);
 
     // Leg li ends at waypoint li (the last leg ends at the destination).
     const wp = li < legs.length - 1 ? plan.waypoints[li] : undefined;
-    if (wp && wp.stopMinutes > 0 && coords.length > 0) {
-      const dwellMs = wp.stopMinutes * 60_000;
-      const at = coords[coords.length - 1];
-      stops.push({
-        waypointId: wp.id,
-        label: wp.place.label,
-        lat: at[1],
-        lng: at[0],
-        distM: distOffsetM,
-        arriveUtcMs: clockMs,
-        departUtcMs: clockMs + dwellMs,
-      });
-      clockMs += dwellMs;
-      stopMs += dwellMs;
-      // Dwell = duplicate vertex: same place, later time.
-      coords.push(at);
-      distM.push(distOffsetM);
-      tMs.push(clockMs);
+    if (wp && coords.length > 0) {
+      if (wp.overnight && rules && !scheduleBroken && nights < MAX_NIGHTS) {
+        const here = coords[coords.length - 1];
+        const resume = nextDayStart(rules, clockMs + MIN_NIGHT_MS, here[1], here[0], toTz);
+        if (resume != null && resume > clockMs) {
+          stayNight('planned', wp.place.label, wp.id, resume);
+          return;
+        }
+      }
+      if (wp.stopMinutes > 0) {
+        const dwellMs = wp.stopMinutes * 60_000;
+        const here = coords[coords.length - 1];
+        stops.push({
+          waypointId: wp.id,
+          label: wp.place.label,
+          lat: here[1],
+          lng: here[0],
+          distM: distOffsetM,
+          arriveUtcMs: clockMs,
+          departUtcMs: clockMs + dwellMs,
+        });
+        clockMs += dwellMs;
+        stopMs += dwellMs;
+        // Dwell = duplicate vertex: same place, later time.
+        coords.push(here);
+        distM.push(distOffsetM);
+        tMs.push(clockMs);
+      }
     }
   });
 

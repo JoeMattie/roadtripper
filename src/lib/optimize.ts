@@ -9,9 +9,11 @@
  * OPTIMIZE_WEIGHTS) so that selecting several kinds gives one sensible ranking; that mapping is a
  * judgment call, which is why KindScore says penalties are not strictly comparable across kinds.
  *
- * TIMING. The timeline is built once from the current plan and shifted to each candidate departure.
- * That is exact for this app's timeline engine (departure only offsets every time), and it means the
- * route's traffic-adjusted segment timing is that of the CURRENT departure, not of each candidate.
+ * TIMING. Without driving days the timeline is built once from the current plan and shifted to each
+ * candidate departure, which is exact (departure only offsets every time). With driving days (daylight
+ * only, a daily limit, planned nights) where the nights fall depends on the departure, so each
+ * candidate gets its own timeline. Either way the route's traffic-adjusted segment timing is that of
+ * the CURRENT departure, not of each candidate.
  */
 import type {
   AvoidKind,
@@ -32,7 +34,7 @@ import type {
 } from '../types';
 import { DEFAULT_TZ, KPH_TO_MPH, M_TO_MI, fmtLocal } from './format';
 import { isDark } from './sun';
-import { buildTimeline, timeAtDist } from './timeline';
+import { buildTimeline, hasDrivingDays, timeAtDist } from './timeline';
 import { crosswindComponent, sampleHeadingDeg, wxAtTime } from './weather/evaluate';
 import { HAZARD_THRESHOLDS, hazardFactors } from './weather/hazards';
 import type { HazardFactor } from './weather/hazards';
@@ -145,11 +147,20 @@ function topFactor(factors: HazardFactor[], kinds: string[]): HazardFactor | nul
 
 /* ------------------------------------------------------------------ engine */
 
-interface Prepared {
+/** A candidate's timing: its timeline, plus an offset to add to every time in it. */
+interface Timed {
   timeline: TripTimeline;
-  baseDepart: number;
+  shift: number;
   /** Driving minutes attributed to each sample (half the drive time to each neighbour, stops excluded). */
   sampleMinutes: number[];
+}
+
+interface Prepared {
+  input: ScoreInput;
+  /** The current plan's timing; reused, shifted, for every candidate when the plan has no driving days. */
+  base: Timed;
+  /** True when each departure needs its own timeline. */
+  perCandidate: boolean;
   headings: (number | null)[];
   series: (HourlySeries | null)[];
   kinds: AvoidKind[];
@@ -162,11 +173,10 @@ interface Prepared {
   tz: string;
 }
 
-function prepare(input: ScoreInput, kinds: AvoidKind[]): Prepared {
-  const timeline = buildTimeline(input.plan, input.route);
+function timed(timeline: TripTimeline, shift: number): Timed {
   const s = timeline.samples;
   const n = s.length;
-  // Driving time between consecutive samples, with any dwell inside that interval removed.
+  // Driving time between consecutive samples, with any stop inside that interval removed.
   const drive = new Array<number>(Math.max(0, n - 1)).fill(0);
   for (let i = 0; i < n - 1; i++) {
     let ms = s[i + 1].etaUtcMs - s[i].etaUtcMs;
@@ -175,15 +185,21 @@ function prepare(input: ScoreInput, kinds: AvoidKind[]): Prepared {
     }
     drive[i] = Math.max(0, ms) / 60_000;
   }
+  const sampleMinutes = s.map((_, i) => ((i > 0 ? drive[i - 1] : 0) + (i < n - 1 ? drive[i] : 0)) / 2);
+  return { timeline, shift, sampleMinutes };
+}
+
+function prepare(input: ScoreInput, kinds: AvoidKind[]): Prepared {
+  const timeline = buildTimeline(input.plan, input.route);
+  const s = timeline.samples;
   let trafficBest: Prepared['trafficBest'] = null;
   for (const pt of input.traffic?.points ?? []) {
     if (!trafficBest || pt.travelTimeS < trafficBest.travelTimeS) trafficBest = { travelTimeS: pt.travelTimeS, departureUtcMs: pt.departureUtcMs };
   }
-  const sampleMinutes = s.map((_, i) => ((i > 0 ? drive[i - 1] : 0) + (i < n - 1 ? drive[i] : 0)) / 2);
   return {
-    timeline,
-    baseDepart: timeline.departUtcMs,
-    sampleMinutes,
+    input,
+    base: timed(timeline, 0),
+    perCandidate: hasDrivingDays(input.plan),
     headings: s.map((_, i) => sampleHeadingDeg(s, i)),
     series: s.map((_, i) => input.forecasts[i]?.series ?? null),
     kinds,
@@ -193,6 +209,13 @@ function prepare(input: ScoreInput, kinds: AvoidKind[]): Prepared {
     trafficBest,
     tz: input.plan.origin.timezone || DEFAULT_TZ,
   };
+}
+
+function timingFor(pre: Prepared, departureUtcMs: number): Timed {
+  const base = pre.base;
+  if (!pre.perCandidate) return { ...base, shift: departureUtcMs - base.timeline.departUtcMs };
+  if (departureUtcMs === base.timeline.departUtcMs) return base;
+  return timed(buildTimeline({ ...pre.input.plan, departureUtcMs }, pre.input.route), 0);
 }
 
 function gradeWeight(seg: GradeSegment): number {
@@ -234,8 +257,9 @@ export function trafficDelayAt(traffic: TrafficProfile, departureUtcMs: number):
 
 function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
   const W = OPTIMIZE_WEIGHTS;
-  const shift = departureUtcMs - pre.baseDepart;
-  const samples = pre.timeline.samples;
+  const timing = timingFor(pre, departureUtcMs);
+  const { shift, timeline } = timing;
+  const samples = timeline.samples;
   const n = samples.length;
   const byKind: Partial<Record<AvoidKind, KindScore>> = {};
   let coverage: CandidateScore['coverage'] = 'full';
@@ -253,7 +277,7 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
       const wx: WxAt | null = ser ? wxAtTime(ser, eta) : null;
       if (!wx) continue;
       covered++;
-      const minutes = pre.sampleMinutes[i];
+      const minutes = timing.sampleMinutes[i];
       const factors = hazardFactors(wx, crosswindComponent(wx.gustKph, wx.windDirDeg, pre.headings[i]));
 
       if (want('wind')) {
@@ -333,8 +357,8 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
     let worst: { w: number; seg: GradeSegment; t: number } | null = null;
     const segs = pre.elevation.segments;
     for (const seg of segs) {
-      const t0 = timeAtDist(pre.timeline, seg.startDistM) + shift;
-      const t1 = timeAtDist(pre.timeline, seg.endDistM) + shift;
+      const t0 = timeAtDist(timeline, seg.startDistM) + shift;
+      const t1 = timeAtDist(timeline, seg.endDistM) + shift;
       // Dark fraction from the two ends: a grade entered at dusk counts for half its time.
       const frac = ((isDark(t0, seg.lat, seg.lng) ? 1 : 0) + (isDark(t1, seg.lat, seg.lng) ? 1 : 0)) / 2;
       if (frac === 0) continue;
@@ -384,7 +408,7 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
 
   let total = 0;
   for (const k of pre.kinds) total += byKind[k]?.penalty ?? 0;
-  return { departureUtcMs, arriveUtcMs: pre.timeline.arriveUtcMs + shift, total, byKind, coverage };
+  return { departureUtcMs, arriveUtcMs: timeline.arriveUtcMs + shift, total, byKind, coverage };
 }
 
 const COVERAGE_RANK = { full: 0, partial: 1, none: 2 } as const;

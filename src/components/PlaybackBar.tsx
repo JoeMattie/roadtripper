@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { CSSProperties, KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from 'react';
 import type { LiveState, TripTimeline, VehicleState } from '../types';
 import { DEFAULT_TZ, fmtClock, fmtDay, fmtDuration, fmtLocal, localHour, miles, mph } from '../lib/format';
-import { zoneAbbr } from './ui';
+import { stopPhrase, zoneAbbr } from './ui';
 import './panels.css';
 import './dock.css';
 
@@ -120,7 +120,7 @@ export default function PlaybackBar(props: {
     phaseTone = vehicle.phase;
     if (vehicle.phase === 'before') phase = 'Before departure';
     else if (vehicle.phase === 'driving') phase = 'Driving';
-    else if (vehicle.phase === 'stopped') phase = `Stopped at ${vehicle.stoppedAt?.label ?? 'waypoint'}`;
+    else if (vehicle.phase === 'stopped') phase = vehicle.stoppedAt ? stopPhrase(vehicle.stoppedAt) : 'Stopped';
     else phase = 'Arrived';
   }
   // Narrow layout has no room for the status readout; fold anything other than "driving" into the day label.
@@ -129,7 +129,9 @@ export default function PlaybackBar(props: {
     : vehicle.phase === 'before'
       ? 'Not left yet'
       : vehicle.phase === 'stopped'
-        ? 'Stopped'
+        ? vehicle.stoppedAt?.overnight
+          ? `Night ${vehicle.stoppedAt.overnight.night}`
+          : 'Stopped'
         : vehicle.phase === 'arrived'
           ? 'Arrived'
           : null;

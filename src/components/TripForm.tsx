@@ -1,10 +1,11 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import type { Place, TripPlan, Waypoint } from '../types';
+import type { DrivingDays, Place, TripPlan, Waypoint } from '../types';
 import { DEFAULT_TZ, utcMsToWallTime, wallTimeToUtcMs } from '../lib/format';
 import { LOCATE_MESSAGE, LocateError, canLocate, currentLocationPlace } from '../lib/currentLocation';
 import { resolvePlaceTimezone, searchPlaces } from '../lib/geocode';
 import { defaultPlan, nextFridayAt } from '../lib/presets';
+import { DEFAULT_DAY_START_MINUTES } from '../lib/timeline';
 import { zoneAbbr } from './ui';
 import './panels.css';
 
@@ -173,6 +174,7 @@ interface DraftWaypoint {
   id: string;
   place: Place | null;
   stopMinutes: number;
+  overnight?: boolean;
 }
 
 interface Draft {
@@ -180,14 +182,31 @@ interface Draft {
   destination: Place;
   waypoints: DraftWaypoint[];
   speedFactor: number;
+  days: DrivingDays;
 }
+
+const NO_DAYS: DrivingDays = { daylightOnly: false, maxDriveHours: null, startMinutes: DEFAULT_DAY_START_MINUTES };
+const MAX_HOURS_CHOICES = [4, 5, 6, 7, 8, 9, 10, 11, 12];
+/** Day start choices, minutes after midnight: 5:00 AM to 11:00 AM by half hours. */
+const START_CHOICES = Array.from({ length: 13 }, (_, i) => 5 * 60 + i * 30);
+const fmtStart = (min: number) => {
+  const h = Math.floor(min / 60);
+  return `${((h + 11) % 12) + 1}:${String(min % 60).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`;
+};
 
 const draftOf = (plan: TripPlan): Draft => ({
   origin: plan.origin,
   destination: plan.destination,
   waypoints: plan.waypoints.map((w) => ({ ...w })),
   speedFactor: plan.speedFactor,
+  days: plan.days ?? NO_DAYS,
 });
+
+const sameDays = (a: DrivingDays | undefined, b: DrivingDays | undefined) => {
+  const x = a ?? NO_DAYS;
+  const y = b ?? NO_DAYS;
+  return x.daylightOnly === y.daylightOnly && x.maxDriveHours === y.maxDriveHours && x.startMinutes === y.startMinutes;
+};
 
 const samePlace = (a: Place | null, b: Place | null) =>
   a === b || (!!a && !!b && a.lat === b.lat && a.lng === b.lng && a.label === b.label);
@@ -195,10 +214,11 @@ const samePlace = (a: Place | null, b: Place | null) =>
 function isDirty(d: Draft, plan: TripPlan): boolean {
   if (!samePlace(d.origin, plan.origin) || !samePlace(d.destination, plan.destination)) return true;
   if (Math.abs(d.speedFactor - plan.speedFactor) > 1e-6) return true;
+  if (!sameDays(d.days, plan.days)) return true;
   if (d.waypoints.length !== plan.waypoints.length) return true;
   return d.waypoints.some((w, i) => {
     const p = plan.waypoints[i];
-    return !samePlace(w.place, p.place) || w.stopMinutes !== p.stopMinutes;
+    return !samePlace(w.place, p.place) || w.stopMinutes !== p.stopMinutes || !!w.overnight !== !!p.overnight;
   });
 }
 
@@ -226,7 +246,8 @@ export default function TripForm(props: {
     (basePlan.origin !== plan.origin ||
       basePlan.destination !== plan.destination ||
       basePlan.waypoints !== plan.waypoints ||
-      basePlan.speedFactor !== plan.speedFactor)
+      basePlan.speedFactor !== plan.speedFactor ||
+      basePlan.days !== plan.days)
   ) {
     setBasePlan(plan);
     setDraft(draftOf(plan));
@@ -329,7 +350,14 @@ export default function TripForm(props: {
         if (!canSubmit || resolving) return;
         const waypoints = draft.waypoints.filter((w): w is Waypoint => w.place != null);
         const submit = (origin: Place, destination: Place, wps: Waypoint[]) =>
-          onSubmit({ origin, destination, waypoints: wps, departureUtcMs: plan.departureUtcMs, speedFactor: draft.speedFactor });
+          onSubmit({
+            origin,
+            destination,
+            waypoints: wps,
+            departureUtcMs: plan.departureUtcMs,
+            speedFactor: draft.speedFactor,
+            days: draft.days,
+          });
         const places = [draft.origin, draft.destination, ...waypoints.map((w) => w.place)];
         if (places.every((p) => p.timezone)) {
           submit(draft.origin, draft.destination, waypoints);
@@ -404,6 +432,7 @@ export default function TripForm(props: {
               fillZone(w.id, place);
             }}
             onStop={(stopMinutes) => setWaypoint(w.id, { stopMinutes })}
+            onOvernight={(overnight) => setWaypoint(w.id, { overnight })}
             onMove={(dir) => moveWaypoint(i, dir)}
             onRemove={() => setDraft((d) => ({ ...d, waypoints: d.waypoints.filter((x) => x.id !== w.id) }))}
           />
@@ -545,6 +574,72 @@ export default function TripForm(props: {
         </div>
       </div>
 
+      <div className="rt-trip__group" role="group" aria-labelledby="rt-days-label">
+        <div className="rt-trip__grouphead">
+          <span className="rt-label" id="rt-days-label">Driving days</span>
+        </div>
+        <button
+          type="button"
+          className="rt-btn rt-trip__daylight"
+          aria-pressed={draft.days.daylightOnly}
+          title="Park at dusk wherever the vehicle is, and go on at first light"
+          onClick={() => setDraft((d) => ({ ...d, days: { ...d.days, daylightOnly: !d.days.daylightOnly } }))}
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+            <path
+              d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+            />
+          </svg>
+          Drive in daylight only
+        </button>
+        <div className="rt-trip__days">
+          <label>
+            <span className="rt-faint">Most driving a day</span>
+            <select
+              className="rt-input rt-num"
+              value={draft.days.maxDriveHours ?? ''}
+              onChange={(e) =>
+                setDraft((d) => ({ ...d, days: { ...d.days, maxDriveHours: e.target.value === '' ? null : Number(e.target.value) } }))
+              }
+            >
+              <option value="">No limit</option>
+              {MAX_HOURS_CHOICES.map((h) => (
+                <option key={h} value={h}>
+                  {h} hours
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <span className="rt-faint">Later days start</span>
+            <select
+              className="rt-input rt-num"
+              value={draft.days.startMinutes ?? 'dawn'}
+              onChange={(e) =>
+                setDraft((d) => ({
+                  ...d,
+                  days: { ...d.days, startMinutes: e.target.value === 'dawn' ? null : Number(e.target.value) },
+                }))
+              }
+            >
+              <option value="dawn">At first light</option>
+              {START_CHOICES.map((m) => (
+                <option key={m} value={m}>
+                  {fmtStart(m)}
+                </option>
+              ))}
+              {draft.days.startMinutes != null && !START_CHOICES.includes(draft.days.startMinutes) && (
+                <option value={draft.days.startMinutes}>{fmtStart(draft.days.startMinutes)}</option>
+              )}
+            </select>
+          </label>
+        </div>
+      </div>
+
       <div className="rt-trip__submit">
         <button type="submit" className="rt-btn rt-btn--primary" disabled={!canSubmit || resolving} aria-busy={busy || resolving} data-ready={dirty && canSubmit}>
           {(busy || resolving) && <span className="rt-spinner" aria-hidden="true" />}
@@ -569,34 +664,53 @@ function WaypointRow(props: {
   waypoint: DraftWaypoint;
   onPlace: (p: Place) => void;
   onStop: (minutes: number) => void;
+  onOvernight: (overnight: boolean) => void;
   onMove: (dir: -1 | 1) => void;
   onRemove: () => void;
 }) {
-  const { index, count, waypoint, onPlace, onStop, onMove, onRemove } = props;
+  const { index, count, waypoint, onPlace, onStop, onOvernight, onMove, onRemove } = props;
   const n = index + 1;
   return (
     <>
       <span className="rt-trip__pin rt-trip__pin--via" aria-hidden="true" />
       <div className="rt-trip__way" role="group" aria-label={`Stop ${n}`}>
         <PlaceInput label={`Stop ${n} place`} placeholder={`Stop ${n}: place`} value={waypoint.place} onChange={onPlace} />
-        <div className="rt-trip__stop" title="Minutes parked here. 0 passes straight through.">
-          <input
-            className="rt-input rt-num"
-            type="number"
-            min={0}
-            max={2880}
-            step={5}
-            inputMode="numeric"
-            aria-label={`Stop ${n} duration in minutes, 0 to pass through`}
-            value={waypoint.stopMinutes}
-            onChange={(e) => {
-              const v = Math.round(Number(e.target.value));
-              onStop(Number.isFinite(v) ? Math.min(2880, Math.max(0, v)) : 0);
-            }}
-          />
-          <span>min</span>
-        </div>
+        {waypoint.overnight ? (
+          <div className="rt-trip__stop rt-trip__stop--night" title="Stays the night here, until the next day starts">
+            Night
+          </div>
+        ) : (
+          <div className="rt-trip__stop" title="Minutes parked here. 0 passes straight through.">
+            <input
+              className="rt-input rt-num"
+              type="number"
+              min={0}
+              max={2880}
+              step={5}
+              inputMode="numeric"
+              aria-label={`Stop ${n} duration in minutes, 0 to pass through`}
+              value={waypoint.stopMinutes}
+              onChange={(e) => {
+                const v = Math.round(Number(e.target.value));
+                onStop(Number.isFinite(v) ? Math.min(2880, Math.max(0, v)) : 0);
+              }}
+            />
+            <span>min</span>
+          </div>
+        )}
         <div className="rt-trip__waybtns">
+          <button
+            type="button"
+            className="rt-btn rt-btn--ghost"
+            aria-pressed={!!waypoint.overnight}
+            aria-label={`Stay the night at stop ${n}`}
+            title="Stay the night here"
+            onClick={() => onOvernight(!waypoint.overnight)}
+          >
+            <svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true">
+              <path d="M10.8 2.2a6 6 0 1 0 3 9.6A5 5 0 0 1 10.8 2.2Z" fill="currentColor" />
+            </svg>
+          </button>
           <button
             type="button"
             className="rt-btn rt-btn--ghost"

@@ -9,6 +9,7 @@ It covers California and Oregon. The forecasts work anywhere in the US, but road
 ## What it does
 
 - **Plan a trip.** Start, destination, stops with dwell times, departure time, and a pace slider for vehicles slower than a car. Address search, or use your current location.
+- **Multi-day trips.** Drive in daylight only, cap the driving hours per day, and mark any stop as an overnight. The vehicle parks at civil dusk or when the day's hours run out, wherever it is, and goes on when the next day starts: a set time, or first light.
 - **Play it.** Play, pause, scrub, and change speed. The vehicle moves along the route and the weather layer moves with the clock.
 - **Forecast map layer.** Precipitation, animated wind, and gust bands from NOAA's HRRR model (3 km, hourly), continuing with GFS past 48 hours. It loads for whatever the map is showing: zoom in for more detail, zoom out for more area.
 - **Composite view.** One still picture of the whole trip, where each place shows the forecast for the hour you pass it.
@@ -75,7 +76,7 @@ Once deployed, nothing runs on your own machine. The Worker and the Modal servic
 ```
 src/types.ts              shared contracts
 src/lib/routing/          TomTom and OSRM adapters, directions, traffic by departure time
-src/lib/timeline.ts       route + plan -> a path with a time at every point
+src/lib/timeline.ts       route + plan -> a path with a time at every point, including overnight stops
 src/lib/weather/          NWS and Open-Meteo forecasts, HRRR and GFS grids, GRIB2 decoder, hazards, alerts
 src/lib/roads/            Caltrans and ODOT conditions and cameras, matched to the route
 src/lib/optimize.ts       departure search; elevation.ts and sun.ts feed it
@@ -117,6 +118,9 @@ What you type in the search box goes to TomTom through the Worker. "Use my locat
 - **California and Oregon.** Road conditions and cameras come from those two agencies. Nothing else knows about road work in other states.
 - **Hazard thresholds are a judgment call** for an RV: gusts of 25, 35, and 45 mph for watch, caution, and severe, plus crosswind, rain, snow, ice, and visibility. They are in `src/lib/weather/hazards.ts`.
 - **The departure search adds categories together.** How a minute of traffic compares with a minute of wind is a set of weights in `src/lib/optimize.ts`.
+- **Overnight stops on the road** are a point on the route, not a campground or a town. Pick the real place and add it as an overnight stop.
+- **A stop marked overnight** keeps you at least 6 hours, until the next day's start. Reach it at 7 AM after driving all night and you leave the following morning.
+- **Live GPS on a multi-day trip** shifts the whole schedule by how far ahead or behind you are, so the nights after today can move.
 - **Steep grades** come from a 240 m terrain model, so short grades can be missed.
 - **Directions** can miss a highway change where one road continues straight into another.
 - **NWS forecasts** give wind in multi-hour blocks after the first day, rain as 6-hour totals, and visibility for about 36 hours.
