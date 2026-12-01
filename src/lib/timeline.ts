@@ -11,6 +11,7 @@ import type {
   LngLat,
   Place,
   RouteResult,
+  RouteTown,
   RouteSample,
   StopEvent,
   TripPlan,
@@ -175,15 +176,99 @@ function nextDayStart(rules: DayRules, earliestMs: number, lat: number, lng: num
   return null;
 }
 
+/** Where a day must end, decided by `chooseNightStop` and replayed on the next pass. */
+interface NightPick {
+  distM: number;
+  label: string;
+  reason: 'dark' | 'hours';
+  /** The destination is close enough: drive on and arrive instead of stopping. */
+  arrive?: boolean;
+}
+
+/** Thrown inside a pass when a night should fall at a town already passed: the pass is re-run with it. */
+class Replan {
+  readonly night: number;
+  readonly pick: NightPick;
+  constructor(night: number, pick: NightPick) {
+    this.night = night;
+    this.pick = pick;
+  }
+}
+
+/** How far a day may run on, or be cut back, to end in a town. */
+export const NIGHT_STOP = {
+  /** Driving after dark to reach a town, at most. Twice as costly as stopping early when choosing. */
+  darkOverrunMs: HOUR_MS,
+  /** Driving past the day's hour limit to reach a town, at most. */
+  hoursOverrunMs: 30 * 60_000,
+  /** Stopping this much before dark (or the limit), at most, to end in a town. */
+  darkCutbackMs: 3 * HOUR_MS,
+  hoursCutbackMs: 2 * HOUR_MS,
+  /** A place this small counts as `smallTownPenaltyMs` worse: fewer places to stay. */
+  smallTownPopulation: 1000,
+  smallTownPenaltyMs: 20 * 60_000,
+} as const;
+
 export function buildTimeline(
   plan: TripPlan,
   route: RouteResult,
-  opts: { sampleSpacingM?: number } = {},
+  opts: { sampleSpacingM?: number; towns?: RouteTown[] } = {},
 ): TripTimeline {
   const spacingM = Math.max(500, opts.sampleSpacingM ?? 25_000);
   const speedFactor = Number.isFinite(plan.speedFactor) && plan.speedFactor > 0 ? plan.speedFactor : 1;
   const rules = dayRules(plan);
+  const legs = route.legs.filter((l) => l.coords.length > 0);
 
+  // Whole-trip drive time by distance (no stops), for timing a town ahead of where the day would end.
+  const gDist: number[] = [];
+  const gTime: number[] = [];
+  /** Trip distance of each plan point after the origin: waypoints, then the destination. */
+  const planDistM: number[] = [];
+  {
+    let dOff = 0;
+    let tOff = 0;
+    for (const leg of legs) {
+      for (let k = 0; k < leg.coords.length; k++) {
+        gDist.push(dOff + leg.cumDistM[k]);
+        gTime.push(tOff + (leg.cumTimeS[k] * 1000) / speedFactor);
+      }
+      dOff += leg.cumDistM[leg.coords.length - 1];
+      tOff += (leg.cumTimeS[leg.coords.length - 1] * 1000) / speedFactor;
+      planDistM.push(dOff);
+    }
+  }
+  const driveTimeAt = (d: number) => {
+    const i = lowerBound(gDist, d);
+    if (i <= 0) return gTime[0] ?? 0;
+    if (i >= gDist.length) return gTime[gTime.length - 1];
+    const d0 = gDist[i - 1];
+    const d1 = gDist[i];
+    return d1 > d0 ? gTime[i - 1] + ((gTime[i] - gTime[i - 1]) * (d - d0)) / (d1 - d0) : gTime[i];
+  };
+  const totalM = planDistM[planDistM.length - 1] ?? 0;
+  // Places a day can end: towns near the road, the waypoints, and the destination (by arriving).
+  const candidates: { distM: number; label: string; small: boolean; arrive: boolean }[] = [
+    ...(opts.towns ?? []).map((t) => ({
+      distM: t.distM,
+      label: t.name,
+      small: t.population < NIGHT_STOP.smallTownPopulation,
+      arrive: false,
+    })),
+    ...plan.waypoints.slice(0, planDistM.length - 1).map((w, i) => ({ distM: planDistM[i], label: w.place.label, small: false, arrive: false })),
+    { distM: totalM, label: plan.destination.label, small: false, arrive: true },
+  ];
+
+  const forced = new Map<number, NightPick>();
+  for (let pass = 0; ; pass++) {
+    try {
+      return finishTimeline(plan, route, spacingM, simulate(pass > MAX_NIGHTS));
+    } catch (e) {
+      if (!(e instanceof Replan)) throw e;
+      forced.set(e.night, e.pick);
+    }
+  }
+
+  function simulate(noTowns: boolean) {
   const coords: LngLat[] = [];
   const distM: number[] = [];
   const tMs: number[] = [];
@@ -203,6 +288,8 @@ export function buildTimeline(
   let lightUntilMs = -Infinity;
   /** Set when the schedule cannot be met (no usable next day): the rest of the trip drives straight on. */
   let scheduleBroken = false;
+  /** Where today's driving started. */
+  let dayStartDistM = 0;
 
   const points: Place[] = [plan.origin, ...plan.waypoints.map((w) => w.place), plan.destination];
   const tzOf = (p: Place | undefined) => p?.timezone || DEFAULT_TZ;
@@ -250,6 +337,42 @@ export function buildTimeline(
     clockMs = resumeMs;
     dayDriveMs = 0;
     lightUntilMs = -Infinity;
+    dayStartDistM = here;
+  };
+
+  /**
+   * The day would end here (`reason`): pick a better place to stop. A town behind costs the driving
+   * time given up; one ahead costs twice the extra driving (in the dark, or past the limit), and can't
+   * be past the next plan point. Arriving at the destination within the overrun beats any stop.
+   */
+  const chooseNightStop = (reason: 'dark' | 'hours'): NightPick | null => {
+    const here = distM[distM.length - 1];
+    const nowDrive = driveTimeAt(here);
+    const overrun = reason === 'dark' ? NIGHT_STOP.darkOverrunMs : NIGHT_STOP.hoursOverrunMs;
+    const cutback = reason === 'dark' ? NIGHT_STOP.darkCutbackMs : NIGHT_STOP.hoursCutbackMs;
+    const nextPlan = planDistM.find((d) => d > here + 1) ?? totalM;
+    let best: NightPick | null = null;
+    let bestCost = Infinity;
+    for (const c of candidates) {
+      if (c.distM <= dayStartDistM + 1) continue;
+      let cost: number;
+      if (c.distM <= here + 1) {
+        // Driving given up; stops in between don't count.
+        cost = nowDrive - driveTimeAt(c.distM);
+        if (cost > cutback) continue;
+      } else {
+        if (c.distM > nextPlan + 1) continue;
+        const extra = driveTimeAt(c.distM) - nowDrive;
+        if (extra > overrun) continue;
+        cost = c.arrive ? -1 : 2 * extra;
+      }
+      if (c.small) cost += NIGHT_STOP.smallTownPenaltyMs;
+      if (cost < bestCost) {
+        bestCost = cost;
+        best = { distM: c.distM, label: c.label, reason, arrive: c.arrive };
+      }
+    }
+    return best;
   };
 
   /**
@@ -259,7 +382,24 @@ export function buildTimeline(
   const endDayIfDue = (place: Place | null, tz: string) => {
     if (!rules || scheduleBroken || nights >= MAX_NIGHTS) return;
     const at = coords[coords.length - 1];
-    const label = place?.label ?? `Night ${nights + 1}`;
+    const here = distM[distM.length - 1];
+    const resumeFor = (reason: 'dark' | 'hours') =>
+      reason === 'hours'
+        ? nextDayStart(rules, clockMs + MIN_NIGHT_MS, at[1], at[0], tz)
+        : nextDayStart(rules, clockMs, at[1], at[0], tz);
+    // Tonight's stop is already decided: drive to it (the day's own end checks are off until then).
+    const pick = forced.get(nights + 1);
+    if (pick) {
+      if (pick.arrive || here < pick.distM - 0.5) return;
+      const resume = resumeFor(pick.reason);
+      if (resume == null || resume <= clockMs) {
+        scheduleBroken = true;
+        return;
+      }
+      stayNight(pick.reason, pick.label, null, resume);
+      return;
+    }
+    let label = place?.label ?? `Night ${nights + 1}`;
     let reason: 'dark' | 'hours' | null = null;
     let resume: number | null = null;
     if (dayDriveMs >= rules.maxDriveMs - 1000) {
@@ -271,6 +411,16 @@ export function buildTimeline(
       resume = distM[distM.length - 1] === 0 ? lightAtOrAfter(clockMs, at[1], at[0]) : nextDayStart(rules, clockMs, at[1], at[0], tz);
     }
     if (!reason) return;
+    // A day that ends on the road (not a departure waiting for first light): look for a town.
+    if (here > 0 && !noTowns && !place) {
+      const choice = chooseNightStop(reason);
+      if (choice && (choice.arrive || Math.abs(choice.distM - here) > 0.5)) {
+        if (choice.distM < here) throw new Replan(nights + 1, choice);
+        forced.set(nights + 1, choice); // ahead: keep driving to it on this same pass
+        return;
+      }
+      if (choice) label = choice.label;
+    }
     if (resume == null || resume <= clockMs) {
       scheduleBroken = true;
       return;
@@ -278,7 +428,6 @@ export function buildTimeline(
     stayNight(reason, label, null, resume);
   };
 
-  const legs = route.legs.filter((l) => l.coords.length > 0);
   legs.forEach((leg, li) => {
     const n = leg.coords.length;
     const fromTz = tzOf(points[li]);
@@ -310,7 +459,12 @@ export function buildTimeline(
         legBaseMs += clockMs - before;
         const leftMs = segMs * (1 - f0);
         let f1 = 1;
-        if (rules && !scheduleBroken && nights < MAX_NIGHTS && leftMs > 0) {
+        const pick = forced.get(nights + 1);
+        if (pick && !scheduleBroken) {
+          // Driving to tonight's chosen stop: end the segment there if it lies inside it.
+          const dAt = d0 + (d1 - d0) * f0;
+          if (!pick.arrive && pick.distM > dAt + 0.5 && pick.distM < d1 - 0.5) f1 = (pick.distM - d0) / (d1 - d0);
+        } else if (rules && !scheduleBroken && nights < MAX_NIGHTS && leftMs > 0) {
           if (dayDriveMs + leftMs > rules.maxDriveMs) f1 = f0 + (rules.maxDriveMs - dayDriveMs) / segMs;
           if (rules.daylightOnly && darkAt(clockMs + (f1 - f0) * segMs, at(f1))) {
             // Light at f0 (checked above), dark at f1: find where it gets dark, landing on the dark side.
@@ -379,7 +533,26 @@ export function buildTimeline(
       }
     }
   });
+  return { coords, distM, tMs, stops, legEndDistM, distOffsetM, driveMs, stopMs };
+  }
+}
 
+function finishTimeline(
+  plan: TripPlan,
+  route: RouteResult,
+  spacingM: number,
+  sim: {
+    coords: LngLat[];
+    distM: number[];
+    tMs: number[];
+    stops: StopEvent[];
+    legEndDistM: number[];
+    distOffsetM: number;
+    driveMs: number;
+    stopMs: number;
+  },
+): TripTimeline {
+  const { coords, distM, tMs, stops, legEndDistM, distOffsetM, driveMs, stopMs } = sim;
   const totalDistM = distOffsetM;
   const path = { coords, distM, tMs };
 

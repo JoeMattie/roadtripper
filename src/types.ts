@@ -131,6 +131,17 @@ export interface RouteProvider {
   route(req: RouteRequest, signal?: AbortSignal): Promise<RouteResult>;
 }
 
+/** A town near the route: a place the schedule can end a day. */
+export interface RouteTown {
+  name: string;
+  population: number;
+  lat: number;
+  lng: number;
+  /** Metres from trip start of the nearest point on the route, and how far the town is from it. */
+  distM: number;
+  offRouteM: number;
+}
+
 /* ----------------------------------------------------------------- timeline */
 
 /** A distance-based sample along the trip. Locations are stable when only departure time changes. */

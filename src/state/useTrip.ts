@@ -9,6 +9,7 @@ import type {
   PointForecast,
   RoadConditionsResult,
   RouteResult,
+  RouteTown,
   RouteWeather,
   TripPlan,
   TripTimeline,
@@ -16,7 +17,9 @@ import type {
 } from '../types';
 import { fetchRoute, getRouteProvider } from '../lib/routing';
 import { readPref, writePref } from './prefs';
-import { buildTimeline } from '../lib/timeline';
+import { buildTimeline, hasDrivingDays } from '../lib/timeline';
+import { fetchTownsAlongRoute } from '../lib/towns';
+import { routeGeometryKey } from '../lib/elevation';
 import { fetchPointForecasts } from '../lib/weather/openMeteo';
 import { evaluateRouteWeather } from '../lib/weather/evaluate';
 import { findHazardSegments } from '../lib/weather/hazards';
@@ -56,6 +59,8 @@ export interface TripData {
   /** Ground elevation along the route, with its steep grades. Depends on the road only, not on time. */
   elevation: ElevationProfile | null;
   elevationLoading: boolean;
+  /** Towns near the route, where nights can fall. Loaded only for trips with driving days. */
+  towns: RouteTown[] | null;
   busy: boolean;
   error: string | null;
   errors: string[];
@@ -148,6 +153,13 @@ export function useTrip(initialPlan: TripPlan): TripData {
   const [roadsLoading, setRoadsLoading] = useState(false);
   const [elevation, setElevation] = useState<ElevationProfile | null>(null);
   const [elevationLoading, setElevationLoading] = useState(false);
+  // Towns for the route they were loaded for; a timeline is only built with towns of its own road.
+  const [townsFor, setTownsFor] = useState<{ key: string; towns: RouteTown[] } | null>(null);
+  const townsRef = useRef<{ key: string; towns: RouteTown[] } | null>(null);
+  const townsOf = (r: RouteResult) => {
+    const t = townsRef.current;
+    return t && t.key === routeGeometryKey(r) ? t.towns : undefined;
+  };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
@@ -260,7 +272,7 @@ export function useTrip(initialPlan: TripPlan): TripData {
           ac.signal,
         );
         if (ac.signal.aborted) return;
-        const tl = buildTimeline(next, r);
+        const tl = buildTimeline(next, r, { towns: townsOf(r) });
         routeRef.current = r;
         setRoute(r);
         setTimeline(tl);
@@ -285,6 +297,20 @@ export function useTrip(initialPlan: TripPlan): TripData {
           .then((res) => !ac.signal.aborted && setAlertsRaw(res))
           .catch((e) => !isAbort(e) && !ac.signal.aborted && addError(`Alerts: ${msg(e)}`))
           .finally(() => !ac.signal.aborted && setAlertsLoading(false));
+
+        // Nights end in towns when the plan has driving days. Cached per road; the timeline is rebuilt
+        // with them when they arrive (sample locations don't move, so nothing else reloads).
+        if (hasDrivingDays(next) && !townsOf(r)) {
+          fetchTownsAlongRoute(r, ac.signal)
+            .then((towns) => {
+              if (ac.signal.aborted) return;
+              const t = { key: routeGeometryKey(r), towns };
+              townsRef.current = t;
+              setTownsFor(t);
+              if (routeRef.current === r) setTimeline(buildTimeline(planRef.current, r, { towns }));
+            })
+            .catch((e) => !isAbort(e) && !ac.signal.aborted && addError(`Towns: ${msg(e)}`));
+        }
 
         // Cached per road geometry, so a departure-only re-route on the same road costs nothing.
         if (!keepWeather) setElevation(null);
@@ -323,7 +349,7 @@ export function useTrip(initialPlan: TripPlan): TripData {
       }
       planRef.current = next;
       setPlan(next);
-      const tl = buildTimeline(next, r);
+      const tl = buildTimeline(next, r, { towns: townsOf(r) });
       setTimeline(tl); // sample locations are unchanged, so cached point forecasts realign instantly
       loadGrid(tl, 350); // grid window may have moved; debounced, cache-backed
     },
@@ -561,6 +587,7 @@ export function useTrip(initialPlan: TripPlan): TripData {
     roadsLoading,
     elevation,
     elevationLoading,
+    towns: townsFor && route && townsFor.key === routeGeometryKey(route) ? townsFor.towns : null,
     busy,
     error,
     errors,

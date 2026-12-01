@@ -123,14 +123,14 @@ export function sunAltitudeDeg(utcMs: number, lat: number, lng: number): number 
 /** "Loading NWS forecast…" when the source is known, else "Loading forecast…". */
 export const loadingText = (sourceLabel?: string): string => (sourceLabel ? `Loading ${sourceLabel}…` : 'Loading forecast…');
 
-/** What the vehicle is doing at a stop: "Stopped at Redding", "Night 2, parked for the dark". */
+/** What the vehicle is doing at a stop: "Stopped at Redding", "Night 2 at Weed", "Night 3 on the road, parked for the dark". */
 export function stopPhrase(stop: StopEvent): string {
   const o = stop.overnight;
   if (!o) return `Stopped at ${stop.label}`;
-  const where = stop.label === `Night ${o.night}` ? '' : ` at ${stop.label}`;
-  if (o.reason === 'planned') return `Night ${o.night}${where}`;
-  if (o.reason === 'hours') return `Night ${o.night}${where}, day's driving done`;
-  return stop.distM === 0 ? `Waiting for daylight${where}` : `Night ${o.night}${where}, parked for the dark`;
+  if (stop.distM === 0 && o.reason === 'dark') return `Waiting for daylight at ${stop.label}`;
+  const onRoad = stop.label === `Night ${o.night}`;
+  if (!onRoad) return `Night ${o.night} at ${stop.label}`;
+  return `Night ${o.night} on the road, ${o.reason === 'hours' ? "day's driving done" : 'parked for the dark'}`;
 }
 
 /** Width each overnight stop gets on the chart and the trip scrubber, in hours of driving time. */

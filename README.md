@@ -9,7 +9,7 @@ It covers California and Oregon. The forecasts work anywhere in the US, but road
 ## What it does
 
 - **Plan a trip.** Start, destination, stops with dwell times, departure time, and a pace slider for vehicles slower than a car. Address search, or use your current location.
-- **Multi-day trips.** Drive in daylight only, cap the driving hours per day, and mark any stop as an overnight. The vehicle parks at civil dusk or when the day's hours run out, wherever it is, and goes on when the next day starts: a set time, or first light.
+- **Multi-day trips.** Drive in daylight only, cap the driving hours per day, and mark any stop as an overnight. Each day ends in a town: the last one before dusk (or the day's hour limit), or one up to an hour of driving after dark (half an hour past the limit) when the last one is far back. The next day starts at a set time or at first light.
 - **Play it.** Play, pause, scrub, and change speed. The vehicle moves along the route and the weather layer moves with the clock.
 - **Forecast map layer.** Precipitation, animated wind, and gust bands from NOAA's HRRR model (3 km, hourly), continuing with GFS past 48 hours. It loads for whatever the map is showing: zoom in for more detail, zoom out for more area.
 - **Composite view.** One still picture of the whole trip, where each place shows the forecast for the hour you pass it.
@@ -80,6 +80,7 @@ src/lib/timeline.ts       route + plan -> a path with a time at every point, inc
 src/lib/weather/          NWS and Open-Meteo forecasts, HRRR and GFS grids, GRIB2 decoder, hazards, alerts
 src/lib/roads/            Caltrans and ODOT conditions and cameras, matched to the route
 src/lib/optimize.ts       departure search; elevation.ts and sun.ts feed it
+src/lib/towns.ts          towns along the route, where nights fall (scripts/build-towns.mjs builds the list)
 src/map/                  MapLibre map, forecast canvas, wind particles, markers
 src/components/           panels
 src/state/                trip pipeline, playback clock, saved preferences
@@ -108,6 +109,7 @@ The map layer always tries the HRRR service first, asking for the area in view a
 | [Caltrans CWWP2](https://cwwp2.dot.ca.gov/) | California road conditions and cameras | No |
 | [ODOT TripCheck API](https://apiportal.odot.state.or.us/) | Oregon road conditions and cameras | Yes |
 | [Mapzen Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) | Elevation profile and the grades search | No |
+| [GeoNames](https://www.geonames.org/) (CC BY 4.0) | Towns where nights fall, US places of 500+ people, shipped in `public/data` | No |
 
 Credits required by the sources are shown in the app. Open-Meteo's free tier is for non-commercial use. Camera images are linked from the agencies' servers and credited to them.
 
@@ -118,7 +120,7 @@ What you type in the search box goes to TomTom through the Worker. "Use my locat
 - **California and Oregon.** Road conditions and cameras come from those two agencies. Nothing else knows about road work in other states.
 - **Hazard thresholds are a judgment call** for an RV: gusts of 25, 35, and 45 mph for watch, caution, and severe, plus crosswind, rain, snow, ice, and visibility. They are in `src/lib/weather/hazards.ts`.
 - **The departure search adds categories together.** How a minute of traffic compares with a minute of wind is a set of weights in `src/lib/optimize.ts`.
-- **Overnight stops on the road** are a point on the route, not a campground or a town. Pick the real place and add it as an overnight stop.
+- **Overnight towns** are places of 500 or more people within 6 km of the route, US only. A town is not a campground or a motel with room. Where none is in reach, the night is on the road. Pick the real place and add it as an overnight stop.
 - **A stop marked overnight** keeps you at least 6 hours, until the next day's start. Reach it at 7 AM after driving all night and you leave the following morning.
 - **Live GPS on a multi-day trip** shifts the whole schedule by how far ahead or behind you are, so the nights after today can move.
 - **Steep grades** come from a 240 m terrain model, so short grades can be missed.

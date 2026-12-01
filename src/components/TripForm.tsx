@@ -4,7 +4,7 @@ import type { DrivingDays, Place, TripPlan, Waypoint } from '../types';
 import { DEFAULT_TZ, utcMsToWallTime, wallTimeToUtcMs } from '../lib/format';
 import { LOCATE_MESSAGE, LocateError, canLocate, currentLocationPlace } from '../lib/currentLocation';
 import { resolvePlaceTimezone, searchPlaces } from '../lib/geocode';
-import { defaultPlan, nextFridayAt } from '../lib/presets';
+import { defaultPlan } from '../lib/presets';
 import { NO_DRIVING_DAYS } from '../lib/timeline';
 import { zoneAbbr } from './ui';
 import './panels.css';
@@ -265,8 +265,6 @@ export default function TripForm(props: {
     setWall(committedWall);
   }
 
-  const fri10 = useMemo(() => nextFridayAt(22), []);
-  const fri11 = useMemo(() => nextFridayAt(23), []);
   const rvPace = useMemo(() => defaultPlan().speedFactor, []);
 
   // "Use my location": fills the start like picking a suggestion; the user still presses Plot route.
@@ -506,24 +504,6 @@ export default function TripForm(props: {
             onClick={() => onDepartureChange(Math.ceil(Date.now() / 300_000) * 300_000)}
           >
             Leave now
-          </button>
-          <button
-            type="button"
-            className="rt-btn"
-            aria-pressed={plan.departureUtcMs === fri10}
-            title="Leave next Friday at 10 PM Pacific time"
-            onClick={() => onDepartureChange(fri10)}
-          >
-            Fri 10 PM
-          </button>
-          <button
-            type="button"
-            className="rt-btn"
-            aria-pressed={plan.departureUtcMs === fri11}
-            title="Leave next Friday at 11 PM Pacific time"
-            onClick={() => onDepartureChange(fri11)}
-          >
-            Fri 11 PM
           </button>
         </div>
         {props.onOptimize && (

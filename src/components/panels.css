@@ -422,7 +422,7 @@ input.rt-input[type='datetime-local'] {
 }
 .rt-trip__quick {
   display: grid;
-  grid-template-columns: auto auto auto 1fr 1fr;
+  grid-template-columns: auto auto 1fr;
   gap: 4px;
   margin-top: 6px;
 }

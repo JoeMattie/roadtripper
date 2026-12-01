@@ -7,11 +7,14 @@ import type {
   OptimizeState,
   PointForecast,
   RouteResult,
+  RouteTown,
   TrafficProfile,
   TripPlan,
 } from '../types';
 import { fetchElevationProfile } from '../lib/elevation';
 import { scoreDepartures } from '../lib/optimize';
+import { hasDrivingDays } from '../lib/timeline';
+import { fetchTownsAlongRoute } from '../lib/towns';
 import { fetchTrafficProfile, trafficProfileAvailable } from '../lib/routing/traffic';
 
 const IDLE: OptimizeState = { status: 'idle', progress: null, result: null, error: null };
@@ -41,6 +44,8 @@ export interface OptimizeInputs {
   plan: TripPlan;
   route: RouteResult | null;
   forecast: { forecasts: (PointForecast | null)[]; meta: ForecastMeta } | null;
+  /** Towns the trip already loaded; fetched here when the search adds driving days the trip doesn't have. */
+  towns: RouteTown[] | null;
 }
 
 /**
@@ -64,7 +69,7 @@ export function useOptimize(inputs: OptimizeInputs) {
     runRef.current?.abort();
     const ac = new AbortController();
     runRef.current = ac;
-    const { plan, route, forecast } = inputsRef.current;
+    const { plan, route, forecast, towns: tripTowns } = inputsRef.current;
 
     if (!route || !forecast) {
       setState({ status: 'error', progress: null, result: null, error: 'The route and its forecast have to finish loading first.' });
@@ -108,7 +113,16 @@ export function useOptimize(inputs: OptimizeInputs) {
         progress('Loading the elevation profile');
       }
 
-      const [elevation, traffic] = await Promise.all([elevationJob, trafficJob]);
+      // Nights fall in towns: load them if this search drives in daylight and the trip hasn't yet.
+      const townsJob: Promise<RouteTown[] | null> =
+        tripTowns || !(request.daylightOnly || hasDrivingDays(plan))
+          ? Promise.resolve(tripTowns)
+          : fetchTownsAlongRoute(route, ac.signal).catch((e) => {
+              if (isAbort(e)) throw e;
+              return null;
+            });
+
+      const [elevation, traffic, towns] = await Promise.all([elevationJob, trafficJob, townsJob]);
       if (ac.signal.aborted) return;
 
       progress('Scoring departure times');
@@ -123,6 +137,7 @@ export function useOptimize(inputs: OptimizeInputs) {
         traffic,
         request,
         unavailable,
+        towns: towns ?? undefined,
       });
       if (!ac.signal.aborted) setState({ status: 'done', progress: null, result, error: null });
     })().catch((e) => {

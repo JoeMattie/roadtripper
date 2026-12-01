@@ -132,7 +132,7 @@ export default function App() {
   useEffect(() => {
     writePref('plan', trip.plan);
   }, [trip.plan]);
-  const optimize = useOptimize({ plan: trip.plan, route: trip.route, forecast: trip.forecast });
+  const optimize = useOptimize({ plan: trip.plan, route: trip.route, forecast: trip.forecast, towns: trip.towns });
   const [optimizeOpen, setOptimizeOpen] = useState(false);
   const openOptimize = () => setOptimizeOpen(true);
   // Traffic can only be scored when the plotted route itself came from a traffic-aware provider.

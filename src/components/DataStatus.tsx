@@ -362,7 +362,8 @@ export default function DataStatus(props: {
         <p className="rt-status__note">
           {[route?.attribution, routeWeather?.meta.attribution, grid?.meta.attribution]
             .filter((a, i, all): a is string => !!a && all.indexOf(a) === i)
-            .join(' ') || 'Attributions appear once data is loaded.'}
+            .join(' ') || 'Attributions appear once data is loaded.'}{' '}
+          Towns for overnight stops: GeoNames, CC BY 4.0.
         </p>
       </Section>
 

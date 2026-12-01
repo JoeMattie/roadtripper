@@ -27,6 +27,7 @@ import type {
   OptimizeResult,
   PointForecast,
   RouteResult,
+  RouteTown,
   TrafficProfile,
   TripPlan,
   TripTimeline,
@@ -53,6 +54,8 @@ export interface ScoreInput {
   request: OptimizeRequest;
   /** Reasons for kinds the caller already knows are unavailable (e.g. elevation fetch failed). */
   unavailable?: Partial<Record<AvoidKind, string>>;
+  /** Towns along the route, so nights fall in them as they do on the trip itself. */
+  towns?: RouteTown[];
 }
 
 export const OPTIMIZE_WEIGHTS = {
@@ -190,7 +193,7 @@ function timed(timeline: TripTimeline, shift: number): Timed {
 }
 
 function prepare(input: ScoreInput, kinds: AvoidKind[]): Prepared {
-  const timeline = buildTimeline(input.plan, input.route);
+  const timeline = buildTimeline(input.plan, input.route, { towns: input.towns });
   const s = timeline.samples;
   let trafficBest: Prepared['trafficBest'] = null;
   for (const pt of input.traffic?.points ?? []) {
@@ -215,7 +218,7 @@ function timingFor(pre: Prepared, departureUtcMs: number): Timed {
   const base = pre.base;
   if (!pre.perCandidate) return { ...base, shift: departureUtcMs - base.timeline.departUtcMs };
   if (departureUtcMs === base.timeline.departUtcMs) return base;
-  return timed(buildTimeline({ ...pre.input.plan, departureUtcMs }, pre.input.route), 0);
+  return timed(buildTimeline({ ...pre.input.plan, departureUtcMs }, pre.input.route, { towns: pre.input.towns }), 0);
 }
 
 function gradeWeight(seg: GradeSegment): number {

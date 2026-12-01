@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { LngLat, Place, RouteLeg, RouteResult, TripPlan } from '../types';
+import type { LngLat, Place, RouteLeg, RouteResult, RouteTown, TripPlan } from '../types';
 import { fmtLocal, utcMsToWallTime, wallTimeToUtcMs } from './format';
 import { isDark } from './sun';
 import { defaultPlan, nextFridayAt } from './presets';
@@ -392,20 +392,36 @@ describe('driving days', () => {
   it('a daily driving limit ends the day after that many hours behind the wheel', () => {
     const depart = wallTimeToUtcMs('2026-11-14T08:00');
     const tl = buildTimeline(
+      plan({ departureUtcMs: depart, days: { daylightOnly: false, maxDriveHours: 2, startMinutes: 7 * 60 + 30 } }, 60),
+      route2,
+    );
+    // Leg 1 is about 3.5 hours and B is 1.5 hours past the limit, too far to reach: the night is on the road.
+    const night = tl.stops.find((s) => s.overnight);
+    expect(night?.overnight).toEqual({ night: 1, reason: 'hours' });
+    expect(night!.label).toBe('Night 1');
+    expect(night!.arriveUtcMs - depart).toBeCloseTo(2 * HOUR_MS, -3);
+    expect(night!.distM).toBeLessThan(300_000);
+    expect(wall(night!.departUtcMs)).toBe('2026-11-15T07:30');
+    // Day 2 reaches B after 1.5 hours; the limit falls half an hour later, so the day ends at B.
+    const b = tl.stops.find((s) => s.waypointId === 'wp1');
+    expect(b!.arriveUtcMs).toBeGreaterThan(night!.departUtcMs);
+    expect(b!.overnight).toEqual({ night: 2, reason: 'hours' });
+    expect(tl.driveDurationS).toBeCloseTo(route2.durationS, 6);
+  });
+
+  it('a waypoint within half an hour past the limit is where the day ends', () => {
+    const depart = wallTimeToUtcMs('2026-11-14T08:00');
+    const tl = buildTimeline(
       plan({ departureUtcMs: depart, days: { daylightOnly: false, maxDriveHours: 3, startMinutes: 7 * 60 + 30 } }, 60),
       route2,
     );
-    // Leg 1 alone is about 3.5 hours, so the limit hits on leg 1, before the stop at B.
-    const night = tl.stops.find((s) => s.overnight);
-    expect(night?.overnight).toEqual({ night: 1, reason: 'hours' });
-    expect(night!.arriveUtcMs - depart).toBeCloseTo(3 * HOUR_MS, -3);
-    expect(night!.distM).toBeLessThan(300_000);
-    expect(wall(night!.departUtcMs)).toBe('2026-11-15T07:30');
-    // The one-hour stop at B still happens, on day 2.
-    const b = tl.stops.find((s) => s.waypointId === 'wp1');
-    expect(b && b.departUtcMs - b.arriveUtcMs).toBe(HOUR_MS);
-    expect(b!.arriveUtcMs).toBeGreaterThan(night!.departUtcMs);
-    expect(tl.driveDurationS).toBeCloseTo(route2.durationS, 6);
+    // B is 28 minutes past the 3-hour limit: drive on, and B's one-hour stop becomes the night.
+    expect(tl.stops).toHaveLength(1);
+    const b = tl.stops[0];
+    expect(b.waypointId).toBe('wp1');
+    expect(b.overnight).toEqual({ night: 1, reason: 'hours' });
+    expect(b.arriveUtcMs - depart).toBeCloseTo(leg1.durationS * 1000, -3);
+    expect(wall(b.departUtcMs)).toBe('2026-11-15T07:30');
   });
 
   it('several days: one night per limit, numbered in order', () => {
@@ -447,6 +463,81 @@ describe('driving days', () => {
     expect(s.overnight).toEqual({ night: 1, reason: 'dark' });
     expect(wall(s.departUtcMs)).toMatch(/^2026-11-15T06:/); // first light
     drivesOnlyInLight(tl);
+  });
+});
+
+describe('ending the day in a town', () => {
+  const wall = (ms: number) => utcMsToWallTime(ms, 'America/Los_Angeles');
+  const DAYLIGHT = { daylightOnly: true, maxDriveHours: null, startMinutes: 480 };
+  const depart = wallTimeToUtcMs('2026-11-14T14:00');
+  const p = plan({ waypoints: [], departureUtcMs: depart, days: DAYLIGHT });
+  // Where the day ends with no towns known: on the road at dusk, about 234 km in (still in the 72 km/h half).
+  const bare = buildTimeline(p, route1);
+  const D = bare.stops[0].distM;
+  const dusk = bare.stops[0].arriveUtcMs;
+  const town = (name: string, distM: number, population = 5000): RouteTown => ({
+    name,
+    population,
+    lat: 40 + distM / 111_195,
+    lng: -122,
+    distM,
+    offRouteM: 500,
+  });
+  const night = (towns: RouteTown[]) => buildTimeline(p, route1, { towns }).stops[0];
+
+  it('stops at a town just before dark rather than one well after', () => {
+    // 20 min back versus about 27 min on in the dark (counted double).
+    const s = night([town('Behind', D - 24_000), town('Ahead', D + 40_000)]);
+    expect(s.label).toBe('Behind');
+    expect(s.distM).toBe(D - 24_000);
+    expect(s.overnight).toEqual({ night: 1, reason: 'dark' });
+    expect(dusk - s.arriveUtcMs).toBeCloseTo(20 * 60_000, -4);
+    expect(wall(s.departUtcMs)).toBe('2026-11-15T08:00');
+  });
+
+  it('drives on after dark to a town when the last one is far back', () => {
+    const tl = buildTimeline(p, route1, { towns: [town('Far back', D - 180_000), town('Ahead', D + 40_000)] });
+    const s = tl.stops[0];
+    expect(s.label).toBe('Ahead');
+    expect(s.distM).toBe(D + 40_000);
+    const after = s.arriveUtcMs - dusk;
+    expect(after).toBeGreaterThan(20 * 60_000);
+    expect(after).toBeLessThan(60 * 60_000);
+    // Samples are still where they were.
+    expect(tl.samples.map((x) => x.distM)).toEqual(bare.samples.map((x) => x.distM));
+  });
+
+  it('cuts the day short when no town is reachable within an hour after dark', () => {
+    const s = night([town('Behind', D - 60_000), town('Too far', D + 150_000)]);
+    expect(s.label).toBe('Behind');
+    expect(dusk - s.arriveUtcMs).toBeCloseTo(50 * 60_000, -4);
+  });
+
+  it('parks on the road when no town is within reach either way', () => {
+    const s = night([town('Morning', 20_000), town('Too far', D + 150_000)]);
+    expect(s.label).toBe('Night 1');
+    expect(s.distM).toBe(D);
+  });
+
+  it('prefers a town to a hamlet a little closer', () => {
+    const s = night([town('Hamlet', D - 12_000, 600), town('Town', D - 30_000)]);
+    expect(s.label).toBe('Town');
+  });
+
+  it('arrives instead of stopping when the destination is within an hour after dark', () => {
+    // Leaving at noon, dusk falls about 35 minutes before the 5.8-hour drive ends.
+    const noon = buildTimeline({ ...p, departureUtcMs: wallTimeToUtcMs('2026-11-14T12:00') }, route1);
+    expect(noon.stops).toEqual([]);
+    expect(noon.arriveUtcMs - wallTimeToUtcMs('2026-11-14T12:00')).toBeCloseTo(route1.durationS * 1000, 3);
+  });
+
+  it('numbers later nights after a town night correctly', () => {
+    const p2 = { ...p, days: { daylightOnly: true, maxDriveHours: 2, startMinutes: 480 } };
+    const tl = buildTimeline(p2, route1, { towns: [town('T1', 120_000), town('T2', 260_000), town('T3', 400_000)] });
+    const nights = tl.stops.filter((x) => x.overnight);
+    expect(nights.map((x) => x.overnight!.night)).toEqual(nights.map((_, i) => i + 1));
+    expect(nights.every((x) => ['T1', 'T2', 'T3'].includes(x.label) || /^Night \d$/.test(x.label))).toBe(true);
+    for (let i = 1; i < tl.path.tMs.length; i++) expect(tl.path.tMs[i]).toBeGreaterThanOrEqual(tl.path.tMs[i - 1]);
   });
 });
 
