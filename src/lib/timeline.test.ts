@@ -348,6 +348,8 @@ describe('driving days', () => {
     expect(isDark(wait.departUtcMs - 60_000, 40, -122)).toBe(true);
     expect(tl.driveDurationS).toBeCloseTo(route1.durationS, 6);
     expect(tl.arriveUtcMs).toBeCloseTo(wait.departUtcMs + route1.durationS * 1000, 3);
+    // The start sample is passed when the vehicle leaves, so its forecast is for first light.
+    expect(tl.samples[0].etaUtcMs).toBe(wait.departUtcMs);
     drivesOnlyInLight(tl);
   });
 

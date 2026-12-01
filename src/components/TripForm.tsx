@@ -5,7 +5,7 @@ import { DEFAULT_TZ, utcMsToWallTime, wallTimeToUtcMs } from '../lib/format';
 import { LOCATE_MESSAGE, LocateError, canLocate, currentLocationPlace } from '../lib/currentLocation';
 import { resolvePlaceTimezone, searchPlaces } from '../lib/geocode';
 import { defaultPlan, nextFridayAt } from '../lib/presets';
-import { DEFAULT_DAY_START_MINUTES } from '../lib/timeline';
+import { NO_DRIVING_DAYS } from '../lib/timeline';
 import { zoneAbbr } from './ui';
 import './panels.css';
 
@@ -185,7 +185,7 @@ interface Draft {
   days: DrivingDays;
 }
 
-const NO_DAYS: DrivingDays = { daylightOnly: false, maxDriveHours: null, startMinutes: DEFAULT_DAY_START_MINUTES };
+const NO_DAYS = NO_DRIVING_DAYS;
 const MAX_HOURS_CHOICES = [4, 5, 6, 7, 8, 9, 10, 11, 12];
 /** Day start choices, minutes after midnight: 5:00 AM to 11:00 AM by half hours. */
 const START_CHOICES = Array.from({ length: 13 }, (_, i) => 5 * 60 + i * 30);

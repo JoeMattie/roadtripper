@@ -122,8 +122,8 @@ export default function OptimizeModal(props: {
   trafficNote: string | null;
   state: OptimizeState;
   onRun: (req: OptimizeRequest) => void;
-  /** Apply a candidate as the trip's departure. The shell closes the modal after this. */
-  onApply: (departureUtcMs: number) => void;
+  /** Apply a candidate as the trip's departure, with the search's daylight-only setting. The shell closes the modal after this. */
+  onApply: (departureUtcMs: number, daylightOnly: boolean) => void;
 }) {
   const { open, onClose, plan, timeline, trafficAvailable, trafficNote, state, onRun, onApply } = props;
   const tz = props.originTimezone || plan.origin.timezone || DEFAULT_TZ;
@@ -135,6 +135,7 @@ export default function OptimizeModal(props: {
   const [picked, setPicked] = useState<number | null>(null); // candidate index chosen by the user
   const [preview, setPreview] = useState<number | null>(null); // candidate under the pointer / keyboard cursor
   const [nowMs, setNowMs] = useState(0);
+  const [daylightOnly, setDaylightOnly] = useState(!!plan.days?.daylightOnly);
 
   // Reset per open: earliest = now rounded up to the next half hour, in the origin's wall time.
   const [wasOpen, setWasOpen] = useState(false);
@@ -145,6 +146,7 @@ export default function OptimizeModal(props: {
       setNowMs(now);
       setWall(utcMsToWallTime(Math.ceil(now / STEP_MS) * STEP_MS, tz));
       setView('setup');
+      setDaylightOnly(!!plan.days?.daylightOnly);
       setPicked(null);
       setPreview(null);
     }
@@ -215,7 +217,7 @@ export default function OptimizeModal(props: {
   };
   const run = () => {
     if (blocker || running) return;
-    onRun({ avoid, windowStartUtcMs: startMs, windowEndUtcMs: startMs + prefs.spanH * HOUR, stepMinutes: STEP_MIN });
+    onRun({ avoid, windowStartUtcMs: startMs, windowEndUtcMs: startMs + prefs.spanH * HOUR, stepMinutes: STEP_MIN, daylightOnly });
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -324,6 +326,26 @@ export default function OptimizeModal(props: {
               </div>
             </div>
           </div>
+          <button
+            type="button"
+            className="rt-btn rt-trip__daylight rt-opt__daylight"
+            aria-pressed={daylightOnly}
+            onClick={() => setDaylightOnly((d) => !d)}
+          >
+            <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+              <circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" strokeWidth="1.5" />
+              <path
+                d="M8 1v2M8 13v2M1 8h2M13 8h2M3.1 3.1l1.4 1.4M11.5 11.5l1.4 1.4M3.1 12.9l1.4-1.4M11.5 4.5l1.4-1.4"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+              />
+            </svg>
+            Drive in daylight only
+            <span className="rt-opt__daylighthint">
+              {daylightOnly ? 'Departures in the dark wait for first light' : 'Drives day and night'}
+            </span>
+          </button>
           <p className="rt-opt__count">
             <b className="rt-num">{count}</b> departure times, one every {STEP_MIN} min
             {startValid && (
@@ -377,6 +399,7 @@ export default function OptimizeModal(props: {
         onPick={setPicked}
         onPreview={setPreview}
         onApply={onApply}
+        planDaylight={!!plan.days?.daylightOnly}
         onClose={onClose}
         onBack={() => setView('setup')}
       />
@@ -464,7 +487,9 @@ function Results(props: {
   preview: number | null;
   onPick: (i: number | null) => void;
   onPreview: (i: number | null) => void;
-  onApply: (departureUtcMs: number) => void;
+  onApply: (departureUtcMs: number, daylightOnly: boolean) => void;
+  /** The trip's own daylight-only setting, to tell when applying a result changes it. */
+  planDaylight: boolean;
   onClose: () => void;
   onBack: () => void;
 }) {
@@ -472,6 +497,9 @@ function Results(props: {
   const { candidates, ranked, current, request, unavailable } = result;
   const kinds = request.avoid;
   const n = candidates.length;
+  const daylight = !!request.daylightOnly;
+  const changesDaylight = daylight !== props.planDaylight;
+  const daylightNote = changesDaylight ? (daylight ? ', daylight only' : ', day and night') : '';
 
   const bestIdx = ranked[0] ?? 0;
   const best = candidates[bestIdx];
@@ -571,8 +599,14 @@ function Results(props: {
           </p>
           <p className="rt-opt__when-big rt-num">
             {fmtLocal(sel.departureUtcMs, tz)}
-            <span className="rt-opt__arrive">arrive {fmtLocal(sel.arriveUtcMs, tz)}</span>
+            <span className="rt-opt__arrive">
+              arrive {fmtLocal(sel.arriveUtcMs, tz)}
+              {sel.nights ? `, ${sel.nights} ${sel.nights === 1 ? 'night' : 'nights'}` : ''}
+            </span>
           </p>
+          {sel.rollsUtcMs != null && (
+            <p className="rt-opt__small rt-num">Waits for first light; on the road at {fmtClock(sel.rollsUtcMs, tz)}.</p>
+          )}
           <p className="rt-opt__compare">
             {!selIsCurrent && <b>{fmtDiff(sel.departureUtcMs - current.departureUtcMs)}. </b>}
             Score <b className="rt-num">{fmtScore(sel.total)}</b>
@@ -740,12 +774,16 @@ function Results(props: {
           Change what to avoid
         </button>
         {selIsCurrent ? (
-          <button type="button" className="rt-btn rt-btn--primary rt-opt__go" onClick={onClose}>
-            Keep current departure
+          <button
+            type="button"
+            className="rt-btn rt-btn--primary rt-opt__go"
+            onClick={() => (changesDaylight ? onApply(sel.departureUtcMs, daylight) : onClose())}
+          >
+            Keep current departure{daylightNote}
           </button>
         ) : (
-          <button type="button" className="rt-btn rt-btn--primary rt-opt__go" onClick={() => onApply(sel.departureUtcMs)}>
-            Use this departure
+          <button type="button" className="rt-btn rt-btn--primary rt-opt__go" onClick={() => onApply(sel.departureUtcMs, daylight)}>
+            Use this departure{daylightNote}
             <span className="rt-num rt-opt__gowhen">{fmtLocal(sel.departureUtcMs, tz, false)}</span>
           </button>
         )}

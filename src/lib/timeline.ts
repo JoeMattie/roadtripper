@@ -7,6 +7,7 @@
  * speedFactor, or stop durations. The weather cache relies on that stability.
  */
 import type {
+  DrivingDays,
   LngLat,
   Place,
   RouteResult,
@@ -122,6 +123,15 @@ interface DayRules {
 
 /** Start time for later days when the plan has overnight stops but no driving-day settings. */
 export const DEFAULT_DAY_START_MINUTES = 8 * 60;
+
+/** Driving-day settings that change nothing: day and night, no limit, later days at 8 AM. */
+export const NO_DRIVING_DAYS: DrivingDays = { daylightOnly: false, maxDriveHours: null, startMinutes: DEFAULT_DAY_START_MINUTES };
+
+/** The plan with daylight-only driving switched on or off. */
+export function withDaylightOnly(plan: TripPlan, daylightOnly: boolean): TripPlan {
+  if (!!plan.days?.daylightOnly === daylightOnly) return plan;
+  return { ...plan, days: { ...(plan.days ?? NO_DRIVING_DAYS), daylightOnly } };
+}
 
 function dayRules(plan: TripPlan): DayRules | null {
   const d = plan.days;
@@ -399,6 +409,9 @@ export function buildTimeline(
     }
     sampleDists.sort((a, b) => a - b);
 
+    // A departure that waits for first light passes the start sample when it leaves, not when it was set.
+    let rollMs = tMs[0];
+    for (let i = 1; i < distM.length && distM[i] === 0; i++) rollMs = tMs[i];
     let prev = -Infinity;
     for (const d of sampleDists) {
       if (d - prev < 1) continue; // zero-length legs etc.
@@ -410,7 +423,7 @@ export function buildTimeline(
         lat: round5(lat),
         lng: round5(lng),
         distM: d,
-        etaUtcMs: timeAtDist(timeline, d),
+        etaUtcMs: d === 0 ? rollMs : timeAtDist(timeline, d),
         legIndex,
       };
       timeline.samples.push(sample);

@@ -34,7 +34,7 @@ import type {
 } from '../types';
 import { DEFAULT_TZ, KPH_TO_MPH, M_TO_MI, fmtLocal } from './format';
 import { isDark } from './sun';
-import { buildTimeline, hasDrivingDays, timeAtDist } from './timeline';
+import { buildTimeline, hasDrivingDays, timeAtDist, withDaylightOnly } from './timeline';
 import { crosswindComponent, sampleHeadingDeg, wxAtTime } from './weather/evaluate';
 import { HAZARD_THRESHOLDS, hazardFactors } from './weather/hazards';
 import type { HazardFactor } from './weather/hazards';
@@ -260,6 +260,10 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
   const timing = timingFor(pre, departureUtcMs);
   const { shift, timeline } = timing;
   const samples = timeline.samples;
+  const nights = timeline.stops.filter((s) => s.overnight);
+  /** When the vehicle actually leaves: later than the departure when it waits at the start for first light. */
+  const rollsUtcMs = nights[0]?.distM === 0 ? nights[0].departUtcMs + shift : null;
+  const leaveMs = rollsUtcMs ?? departureUtcMs;
   const n = samples.length;
   const byKind: Partial<Record<AvoidKind, KindScore>> = {};
   let coverage: CandidateScore['coverage'] = 'full';
@@ -386,10 +390,10 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
 
   if (pre.kinds.includes('traffic') && pre.traffic && pre.trafficBest) {
     const best = pre.trafficBest;
-    const extraMin = Math.max(0, trafficTravelTimeAt(pre.traffic, departureUtcMs) - best.travelTimeS) / 60;
-    const delayMin = trafficDelayAt(pre.traffic, departureUtcMs) / 60;
+    const extraMin = Math.max(0, trafficTravelTimeAt(pre.traffic, leaveMs) - best.travelTimeS) / 60;
+    const delayMin = trafficDelayAt(pre.traffic, leaveMs) / 60;
     const p = pre.traffic.points;
-    const outside = departureUtcMs < p[0].departureUtcMs || departureUtcMs > p[p.length - 1].departureUtcMs;
+    const outside = leaveMs < p[0].departureUtcMs || leaveMs > p[p.length - 1].departureUtcMs;
     const quickest = fmtLocal(best.departureUtcMs, pre.tz, false);
     const provider = delayMin >= 0.5 ? `; provider's delay estimate ${dur(delayMin)}` : '';
     byKind.traffic = {
@@ -408,25 +412,34 @@ function scoreOne(pre: Prepared, departureUtcMs: number): CandidateScore {
 
   let total = 0;
   for (const k of pre.kinds) total += byKind[k]?.penalty ?? 0;
-  return { departureUtcMs, arriveUtcMs: timeline.arriveUtcMs + shift, total, byKind, coverage };
+  const score: CandidateScore = { departureUtcMs, arriveUtcMs: timeline.arriveUtcMs + shift, total, byKind, coverage };
+  if (nights.length > 0) score.nights = nights.length;
+  if (rollsUtcMs != null) score.rollsUtcMs = rollsUtcMs;
+  return score;
 }
 
 const COVERAGE_RANK = { full: 0, partial: 1, none: 2 } as const;
+/** Time spent at the start waiting for first light. Departures that wait the same trip out rank after the one that doesn't. */
+const waitMs = (c: CandidateScore) => (c.rollsUtcMs == null ? 0 : c.rollsUtcMs - c.departureUtcMs);
 
 /**
  * Score every candidate departure in the request window, and the plan's own departure.
  *
+ * - `request.daylightOnly`, when set, overrides the plan's daylight-only setting for every candidate
+ *   and for the current departure.
  * - Kinds that cannot be scored (no forecast loaded, no elevation, no traffic profile, or listed in
  *   `input.unavailable`) are reported in `unavailable` and left out of every candidate's `byKind` and
  *   `total`, so totals stay comparable across candidates.
  * - `coverage` describes the forecast only, and only when a weather kind is being scored: 'full'
  *   means every route sample has a forecast at its arrival time. Samples without a forecast add
  *   nothing to the penalty, which is why partial candidates are never ranked ahead of full ones:
- *   `ranked` orders by coverage (full, partial, none), then total penalty (to 0.1), then closeness
- *   to the current departure, then the earlier departure.
+ *   `ranked` orders by coverage (full, partial, none), then total penalty (to 0.1), then the shortest
+ *   wait for first light, then closeness to the current departure, then the earlier departure.
  */
-export function scoreDepartures(input: ScoreInput): OptimizeResult {
-  const request = input.request;
+export function scoreDepartures(given: ScoreInput): OptimizeResult {
+  const request = given.request;
+  // The search can switch daylight-only driving on or off; the current departure is scored the same way.
+  const input = request.daylightOnly == null ? given : { ...given, plan: withDaylightOnly(given.plan, request.daylightOnly) };
   const unavailable: Partial<Record<AvoidKind, string>> = {};
   const requested = [...new Set(request.avoid)];
   const hasForecast = input.forecasts.some((f) => f != null);
@@ -453,6 +466,7 @@ export function scoreDepartures(input: ScoreInput): OptimizeResult {
       return (
         COVERAGE_RANK[A.coverage] - COVERAGE_RANK[B.coverage] ||
         Math.round(A.total * 10) - Math.round(B.total * 10) ||
+        waitMs(A) - waitMs(B) ||
         Math.abs(A.departureUtcMs - now) - Math.abs(B.departureUtcMs - now) ||
         A.departureUtcMs - B.departureUtcMs
       );

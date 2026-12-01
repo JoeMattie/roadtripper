@@ -81,7 +81,9 @@ function forecast(hours = 72, edit?: (s: HourlySeries) => void): PointForecast {
 
 const META: ForecastMeta = { source: '', modelRunUtcMs: null, fetchedAtMs: 0, coverageStartUtcMs: null, coverageEndUtcMs: null, attribution: '' };
 
-function input(over: Partial<ScoreInput> & { avoid: AvoidKind[]; depart?: number; window?: [number, number]; step?: number }): ScoreInput {
+function input(
+  over: Partial<ScoreInput> & { avoid: AvoidKind[]; depart?: number; window?: [number, number]; step?: number; daylightOnly?: boolean },
+): ScoreInput {
   const r = over.route ?? route();
   const p = over.plan ?? plan(over.depart ?? T0 + 9 * H);
   const n = buildTimeline(p, r).samples.length;
@@ -90,6 +92,7 @@ function input(over: Partial<ScoreInput> & { avoid: AvoidKind[]; depart?: number
     windowStartUtcMs: (over.window ?? [T0, T0 + 12 * H])[0],
     windowEndUtcMs: (over.window ?? [T0, T0 + 12 * H])[1],
     stepMinutes: over.step ?? 60,
+    ...(over.daylightOnly != null ? { daylightOnly: over.daylightOnly } : {}),
   };
   return {
     plan: p,
@@ -474,5 +477,42 @@ describe('driving days', () => {
     // A 4-hour drive at 1 AM without the daylight rule arrives at 5 AM.
     const plain = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H), window: [T0 + 1 * H, T0 + 1 * H] }));
     expect(plain.candidates[0].arriveUtcMs).toBe(T0 + 5 * H);
+  });
+});
+
+describe('daylight-only search', () => {
+  const r = route();
+  it('the request can switch daylight-only on for a plan that drives at night', () => {
+    const res = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H), window: [T0 + 1 * H, T0 + 4 * H], daylightOnly: true }));
+    expect(new Set(res.candidates.map((c) => c.arriveUtcMs)).size).toBe(1);
+    for (const c of res.candidates) {
+      expect(c.nights).toBe(1);
+      expect(c.rollsUtcMs).toBeGreaterThan(T0 + 6 * H); // civil dawn, around 6:30 AM PST
+      expect(isDark(c.rollsUtcMs!, 38, -122)).toBe(false);
+    }
+    // The current departure is scored under the same rule.
+    expect(res.current.rollsUtcMs).toBe(res.candidates[0].rollsUtcMs);
+  });
+
+  it('and off for a plan that drives in daylight only', () => {
+    const days = { daylightOnly: true, maxDriveHours: null, startMinutes: 480 };
+    const res = scoreDepartures(
+      input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H, { days }), window: [T0 + 1 * H, T0 + 1 * H], daylightOnly: false }),
+    );
+    expect(res.candidates[0].arriveUtcMs).toBe(T0 + 5 * H);
+    expect(res.candidates[0].nights).toBeUndefined();
+    expect(res.candidates[0].rollsUtcMs).toBeUndefined();
+  });
+
+  it('of departures that drive the same trip, the one that waits least for first light ranks first', () => {
+    // 1 AM to 4 AM all leave at dawn and score the same: 4 AM wins the tie, though 1 AM is closer to the plan's 2 AM.
+    const res = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 2 * H), window: [T0 + 1 * H, T0 + 4 * H], daylightOnly: true }));
+    expect(hoursAfterT0(res.candidates[res.ranked[0]].departureUtcMs)).toBe(4);
+  });
+
+  it('daytime departures are unchanged by it', () => {
+    const on = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 9 * H), window: [T0 + 9 * H, T0 + 10 * H], daylightOnly: true }));
+    const off = scoreDepartures(input({ avoid: ['wind'], route: r, plan: plan(T0 + 9 * H), window: [T0 + 9 * H, T0 + 10 * H] }));
+    expect(on.candidates.map((c) => c.arriveUtcMs)).toEqual(off.candidates.map((c) => c.arriveUtcMs));
   });
 });

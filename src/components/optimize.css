@@ -691,3 +691,20 @@
     min-height: 52px;
   }
 }
+
+/* Daylight-only switch under the search window. */
+.rt-opt__daylight {
+  height: auto;
+  min-height: 32px;
+  margin-top: 10px;
+  padding: 6px 10px;
+  flex-wrap: wrap;
+  white-space: normal;
+  text-align: left;
+}
+.rt-opt__daylighthint {
+  margin-left: auto;
+  font-weight: 400;
+  font-size: 11px;
+  color: var(--text-dim);
+}

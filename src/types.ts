@@ -400,6 +400,8 @@ export interface OptimizeRequest {
   windowEndUtcMs: number;
   /** Spacing between candidate departures. */
   stepMinutes: number;
+  /** Score every departure as if the plan drove in daylight only (true) or day and night (false). Absent = as the plan says. */
+  daylightOnly?: boolean;
 }
 
 /** A sustained steep stretch of the route. */
@@ -466,6 +468,10 @@ export interface CandidateScore {
   byKind: Partial<Record<AvoidKind, KindScore>>;
   /** How much of this trip the forecast covers. Candidates that are not 'full' rank after those that are. */
   coverage: 'full' | 'partial' | 'none';
+  /** When driving starts, if the departure waits at the start for first light. */
+  rollsUtcMs?: number;
+  /** Overnight stops on this trip, the wait for first light at the start included. */
+  nights?: number;
 }
 
 export interface OptimizeResult {

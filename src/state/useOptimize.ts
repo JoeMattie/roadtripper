@@ -26,12 +26,14 @@ export const TRAFFIC_UNAVAILABLE_NOTE =
 
 function trafficSampleTimes(req: OptimizeRequest): number[] {
   const HOUR = 3_600_000;
-  const span = Math.max(0, req.windowEndUtcMs - req.windowStartUtcMs);
+  // Daylight only: a departure late in the window can wait until the next dawn, so look that far too.
+  const end = req.windowEndUtcMs + (req.daylightOnly ? 12 * HOUR : 0);
+  const span = Math.max(0, end - req.windowStartUtcMs);
   // Hourly when it fits, otherwise the smallest whole-hour spacing that stays under the cap.
   const stepMs = Math.max(1, Math.ceil(span / HOUR / (MAX_TRAFFIC_SAMPLES - 1))) * HOUR;
   const out: number[] = [];
-  for (let t = req.windowStartUtcMs; t <= req.windowEndUtcMs; t += stepMs) out.push(t);
-  if (out[out.length - 1] !== req.windowEndUtcMs) out.push(req.windowEndUtcMs);
+  for (let t = req.windowStartUtcMs; t <= end; t += stepMs) out.push(t);
+  if (out[out.length - 1] !== end) out.push(end);
   return out;
 }
 

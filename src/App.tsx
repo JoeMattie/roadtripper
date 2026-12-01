@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { DrivingDays, LayerState, Place, RoadCamera, RoadEvent, TripPlan } from './types';
 import { defaultPlan } from './lib/presets';
-import { vehicleAt } from './lib/timeline';
+import { vehicleAt, withDaylightOnly } from './lib/timeline';
 import { vehicleWeather } from './lib/weather/evaluate';
 import { fmtDuration, fmtLocal, fmtMiles } from './lib/format';
 import { useTrip } from './state/useTrip';
@@ -471,8 +471,10 @@ export default function App() {
         trafficNote={trafficAvailable ? null : TRAFFIC_UNAVAILABLE_NOTE}
         state={optimize.state}
         onRun={optimize.run}
-        onApply={(departureUtcMs) => {
-          trip.changeDeparture(departureUtcMs, true);
+        onApply={(departureUtcMs, daylightOnly) => {
+          const next = withDaylightOnly(trip.plan, daylightOnly);
+          if (next !== trip.plan) trip.submit({ ...next, departureUtcMs }, true);
+          else trip.changeDeparture(departureUtcMs, true);
           setOptimizeOpen(false);
           optimize.reset(); // scores were computed against the old departure's route timing
         }}
